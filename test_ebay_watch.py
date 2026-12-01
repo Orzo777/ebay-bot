@@ -554,3 +554,15 @@ class AuctionGameTest(unittest.TestCase):
             self.assertNotIn("net_q", r, t)
         r = ew.auction_eval(dict(item("Sony PlayStation 5 Slim Disc 1TB Konsole", 120, ship="9.99"), price=120.0))
         self.assertIn("net_q", r)
+
+
+class CadenceTest(unittest.TestCase):
+    """01.12: коло щохвилини (картка прийшла через 7 хв — лот уже купили); RAM — один запит, решта — за часом."""
+
+    def test_one_ram_query_and_timed_extras(self):
+        import ebay_watch as ew
+        self.assertEqual([q for q in ew.QUERIES if q[1] == ew.RAM_CAT], [("(ddr5, ddr4)", ew.RAM_CAT, 15, 540)])
+        st, t0 = {}, datetime(2026, 12, 1, 18, 0, tzinfo=timezone.utc)
+        hits = [m for m in range(60) if ew.due(st, "pickup_at", 360, t0 + timedelta(seconds=60 * m + (m % 3)))]
+        self.assertEqual(hits, [0, 6, 12, 18, 24, 30, 36, 42, 48, 54])   # раз на 6 хв, хоч коло трохи «пливе»
+        self.assertTrue(ew.due({}, "hourly_at", 3600, t0))

@@ -1,6 +1,6 @@
 """eBay.de як ДРУГЕ джерело купівлі (поруч із Kleinanzeigen): ті самі типи, ті самі оцінювачі, та сама картка в Telegram.
 
-Що робить: кожні ~3 хв бере найновіші оголошення «Sofort-Kaufen» з Німеччини в категоріях RAM і Konsolen
+Що робить: щохвилини (з 01.12; було раз на 3 хв) бере найновіші оголошення «Sofort-Kaufen» з Німеччини в категоріях RAM і Konsolen
 (Browse API, sort=newlyListed) і пропускає кожне через ram_alert.evaluate / console_alert.evaluate_console —
 ті самі стелі, що й для KA. Картка йде лише на вердикти BUY*/NEGOTIATE.
 
@@ -12,8 +12,8 @@
     і відгуки продавця;
   • здешевлення вже існуючого оголошення теж ловимо (пам'ятаємо ціну кожного побаченого оголошення 7 днів).
 
-Квота Browse API — 5000/день спільна: 5 запитів × 20 разів/год ≈ 2 400/день.
-Запуск: python research/ebay_watch.py --state ebay_watch_state.json --minutes 55 [--every 180] [--dry-run]
+Квота Browse API — 5000/день спільна: RAM 1 запит щохвилини + самовивіз і аукціони раз на 6 хв ≈ 2 000/день.
+Запуск: python research/ebay_watch.py --state ebay_watch_state.json --minutes 55 [--every 60] [--dry-run]
 """
 import argparse
 import html
@@ -39,8 +39,9 @@ from ram_alert import (_DESC_UNTESTED, PICKUP_COST, SEND_VERDICTS, _questions, c
 RAM_CAT, CONSOLE_CAT = "170083", "139971"
 # (запит, категорія, мін. ціна, макс. ціна). Верх — трохи вище найбільшої стелі «торгуйся» серед типів групи.
 QUERIES = [
-    ("ddr5", RAM_CAT, 15, 540),   # 10.10: набори 4×16 DDR5 (дві пари) вигідні до ~490 €
-    ("ddr4", RAM_CAT, 15, 420),   # 10.10: 4×32 DDR4 — до ~380 €
+    # 01.12: один запит на обидва покоління (було два) — щоб за тієї ж квоти питати щохвилини, а не раз на 3 хв
+    # (користувач упустив вигідний лот: картка прийшла через 7 хв, лот уже купили). 4×16 DDR5 — до ~490 €, 4×32 DDR4 — до ~380 €
+    ("(ddr5, ddr4)", RAM_CAT, 15, 540),
     ("xbox series x", CONSOLE_CAT, 150, 420),
     ("(ps5, playstation 5)", CONSOLE_CAT, 150, 360),
     ("switch 2", CONSOLE_CAT, 100, 320),
@@ -552,7 +553,7 @@ def auction_lines(r: dict, it: dict, now: datetime) -> list[str]:
 
 
 # 06.10 (прохання користувача): картка аукціону «жива». Раніше вона показувала ставку на момент надсилання, а коли
-# користувач відкривав eBay, там уже було дорожче рекомендованого. Тепер щокола (~3 хв) бот оновлює ту саму картку:
+# користувач відкривав eBay, там уже було дорожче рекомендованого. Тепер щокола (~1 хв з 01.12) бот оновлює ту саму картку:
 # поточна ставка, скільки лишилось, чи ще вигідно; після кінця — «🏁 завершено, фінальна ставка». Один запит API
 # на активний аукціон за коло (картка йде за 2–20 хв до кінця → ~7 запитів на аукціон).
 LIVE_AFTER_END = timedelta(minutes=10)   # після кінця ще пробуємо забрати фінальну ставку, потім забуваємо
@@ -749,13 +750,23 @@ def auction_candidate(it: dict, state: dict, now: datetime) -> tuple[dict, dict]
     return lst, r
 
 
+def due(state: dict, key: str, sec: int, now: datetime) -> bool:
+    """01.12: «пора» — минуло ≥ sec (з допуском 20 с на тривалість кола) від минулого разу; позначає цей раз."""
+    t, last = now.timestamp(), state.get(key, 0)
+    if t - last < sec - 20:
+        return False
+    state[key] = t
+    return True
+
+
 def poll_once(client, state: dict, dry_run: bool, now: datetime | None = None) -> int:
     now = now or datetime.now(timezone.utc)
     first_run = not state.get("items")
     sent = auctions_sent = api_errors = 0
     calls0, photo0 = CALLS["n"], dict(PHOTO_STATS)
     state["round"] = state.get("round", 0) + 1
-    jobs = [(q, False) for q in active(QUERIES)] + ([(q, True) for q in active(PICKUP_QUERIES)] if state["round"] % 2 else [])
+    # 01.12: коло — щохвилини; самовивіз, аукціони й сторож — за часом, як і раніше (квота API)
+    jobs = [(q, False) for q in active(QUERIES)] + ([(q, True) for q in active(PICKUP_QUERIES)] if due(state, "pickup_at", 360, now) else [])
     merged = {}   # одне оголошення може прийти з обох запитів — самовивіз «прилипає»
     for (q, cat, lo, hi), pickup in jobs:
         try:
@@ -818,7 +829,7 @@ def poll_once(client, state: dict, dry_run: bool, now: datetime | None = None) -
             # 18.10 (воронка в тижневому звіті): скільки «бери» / «торгуйся» дійшло до тебе
             health.bump(state, "ebay_v_" + ("buy" if str(r.get("verdict")).startswith("BUY") else "neg"), 1, now)
         sent += 1
-    if state["round"] % 2 == 0:   # аукціони — через коло (~6 хв; квота API): у вікно 20 хв потрапляємо щонайменше двічі
+    if due(state, "auction_at", 360, now):   # аукціони — раз на ~6 хв (квота API): у вікно 20 хв потрапляємо щонайменше двічі
         for q, cat, lo, hi in active(AUCTION_QUERIES):
             try:
                 raw = fetch_auctions(client, q, cat, lo, hi)
@@ -884,7 +895,7 @@ def poll_once(client, state: dict, dry_run: bool, now: datetime | None = None) -
             backup_mail.relay(state, os.getenv("OFFICE_BOT_TOKEN", ""))
         except Exception as e:
             print(f"   [запасна пошта] {e.__class__.__name__}")
-    if state["round"] % 20 == 0 and not dry_run:   # ~раз на годину
+    if not dry_run and due(state, "hourly_at", 3600, now):   # ~раз на годину
         ka_dispatch_check(state, now)
         price_refresh_check(state, now)
     return sent + auctions_sent
@@ -1005,7 +1016,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--state", default="ebay_watch_state.json")
     ap.add_argument("--minutes", type=float, default=0, help="крутитись стільки хвилин (0 — один круг)")
-    ap.add_argument("--every", type=float, default=float(os.getenv("EBAY_WATCH_EVERY", "180")))
+    ap.add_argument("--every", type=float, default=float(os.getenv("EBAY_WATCH_EVERY", "60")))
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     try:

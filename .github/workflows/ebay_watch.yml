@@ -1,10 +1,10 @@
 name: ebay-watch
 
 # eBay.de як друге джерело купівлі (з 27.09.2026): найновіші «Sofort-Kaufen» оголошення RAM / Xbox Series X /
-# PS5 / Switch 2 з Німеччини кожні ~3 хв → ті самі оцінювачі й стелі, що для Kleinanzeigen → картка в Telegram.
+# PS5 / Switch 2 з Німеччини щохвилини (з 01.12) → ті самі оцінювачі й стелі, що для Kleinanzeigen → картка в Telegram.
 # Один запуск крутиться ~55 хв, у кінці сам запускає наступний (workflow_dispatch через GITHUB_TOKEN).
 # cron — лише запасний перезапуск, якщо ланцюжок обірвався. Зупинити: gh workflow disable ebay-watch
-# Квота Browse API: ~2 400 викликів/добу з 5 000.
+# Квота Browse API: ~2 000 викликів/добу з 5 000 (01.12: RAM — один запит щохвилини).
 
 on:
   schedule:
