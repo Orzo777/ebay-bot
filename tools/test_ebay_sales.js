@@ -116,6 +116,8 @@ check('fees on №6', [cell(6, 'sship'), cell(6, 'comm'), cell(5, 'comm')], [5.7
 check('shipped №6', [ctx.events_()[6].outTrack, (ctx.events_()[5] || {}).outTrack], ['02307144017733', undefined]);
 
 // 3b) 06.11: «відправив» натиснули раніше за звірку — відправка без треку; звірка дописує трек з eBay, один раз
+// 01.12: дата продажу №5 — «нещодавно» відносно сьогодні (з 3c старші за 30 днів не записуються; 30.10 «постаріла» 01.12)
+deals.cells['9:' + COL.sdate] = D(new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10));
 ctx.setEvents_(5, { sent: '2026-10-31' });
 vm.runInContext('syncApply_(__p)', Object.assign(ctx, { __p: { lots: [], ask: [], ended: [],
   shipped: [{ order_id: '12-15361-67725', item_id: '336849011147', sku: 'ledger-5', track: '02304112003507', carrier: 'Hermes', date: '2026-10-31' }] } }));
