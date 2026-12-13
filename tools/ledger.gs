@@ -21,7 +21,7 @@
  *      OFFICE_BOT_TOKEN → у новому боті натиснути «Start» → функція connectOfficeBot → «Виконати».
  */
 
-const VER_LEDGER = '2026-11-21a';   // версія файлу: сторож порівнює з GitHub і нагадує оновити (при зміні файлу — підняти)
+const VER_LEDGER = '2026-12-13a';   // версія файлу: сторож порівнює з GitHub і нагадує оновити (при зміні файлу — підняти)
 const LEDGER_TITLE = 'Облік перепродажу';
 const LEDGER_FIRST = 5;          // перший рядок даних в «Угоди»
 const EUR_FMT = '#,##0.00 "€";-#,##0.00 "€";"–"';
@@ -2182,7 +2182,8 @@ function mailProbe_() {
   const msgQ = typeof KA_MSG_QUERY === 'string' ? ids(KA_MSG_QUERY + ' newer_than:3d') : [];
   const ledQ = ids(LEDGER_QUERY.replace('newer_than:45d', 'newer_than:3d'));
   const seen = JSON.parse(props.getProperty('KA_DIGESTED') || '[]');
-  const list = GmailApp.search('from:kleinanzeigen in:anywhere newer_than:3d -subject:Suchauftrag -subject:"neue Anzeigen"', 0, 25).map(function (th) {
+  // 13.12: «Neue Treffer zu deiner Suche» (підписки) займали всі 25 місць — листи про повідомлення в чаті не було видно
+  const list = GmailApp.search('from:kleinanzeigen in:anywhere newer_than:3d -subject:Suchauftrag -subject:"neue Anzeigen" -subject:Treffer', 0, 25).map(function (th) {
     const ms = th.getMessages(), m = ms[ms.length - 1];
     const addr = (String(m.getFrom()).match(/<([^>]+)>/) || [0, String(m.getFrom())])[1].toLowerCase();
     const at = addr.split('@');
@@ -2191,7 +2192,14 @@ function mailProbe_() {
       digested: seen.indexOf(m.getId()) >= 0, inbox: th.isInInbox(), spam: th.isInSpam(), trash: th.isInTrash() };
   });
   return { list: list, filterTs: Math.round((now - Number(props.getProperty('KA_FILTER_TS') || 0)) / 60000),
-    digested: seen.length, gmailOff: gmailOff_(), gemini: !!props.getProperty('GEMINI_API_KEY') };
+    digested: seen.length, gmailOff: gmailOff_(), gemini: !!props.getProperty('GEMINI_API_KEY'),
+    // 13.12: скільки за 7 днів листів про повідомлення в чаті KA (чесних і прибраних фільтром шахраїв) і коли останній
+    msgs7: typeof KA_MSG_QUERY === 'string' ? GmailApp.search(KA_MSG_QUERY + ' in:anywhere newer_than:7d', 0, 50).length : -1,
+    scam7: GmailApp.search('label:"KA скам" in:anywhere newer_than:7d', 0, 50).length,
+    lastMsgH: (function () {
+      const t = GmailApp.search('from:kleinanzeigen in:anywhere subject:(nachricht OR antwort OR anfrage) newer_than:60d', 0, 1)[0];
+      return t && t.getLastMessageDate ? Math.round((now - t.getLastMessageDate().getTime()) / 3600e3) : -1;
+    })() };
 }
 
 function healthCheck_(heal) {

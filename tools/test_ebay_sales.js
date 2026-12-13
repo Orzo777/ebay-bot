@@ -109,6 +109,8 @@ check('sale recorded once', [sent.length, packs], [nSale, 1]);
 check('mail after sync = duplicate', [ctx.syncedSale_(['336849011147'], D('2026-11-04')), ctx.syncedSale_(['336849011147'], D('2026-11-09'))], [6, 0]);
 
 // 3) етикетка й реклама нового замовлення — на №6, а не на №5 (SKU ledger-5); відправка — теж №6
+// 13.12: дата продажу №6 — «нещодавно» відносно сьогодні (продажі старші за 30 днів відправку не записують; 03.11 «постаріла»)
+deals.cells['10:' + COL.sdate] = D(new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10));
 vm.runInContext('syncApply_(__p)', Object.assign(ctx, { __p: { lots: [], ask: [], ended: [],
   fees: [{ order_id: '03-15393-72038', item_id: '336849011147', sku: 'ledger-5', label: 5.79, fees: 10.06 }],
   shipped: [{ order_id: '03-15393-72038', item_id: '336849011147', sku: 'ledger-5', track: '02307144017733', carrier: 'Hermes', date: '2026-11-03' }] } }));

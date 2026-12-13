@@ -55,6 +55,10 @@ def mail_lines(m: dict) -> list[str]:
         return [f"пошта: помилка {m['error']}"]
     out = [f"листи KA за 3 дні (без підписок): {len(m.get('list') or [])}; фільтр повідомлень — {m.get('filterTs')} хв тому; "
            f"у дайджесті {m.get('digested')}; Gmail вимкнено: {m.get('gmailOff')}; Gemini: {m.get('gemini')}"]
+    if "msgs7" in m:   # 13.12: листи KA про повідомлення в чаті за тиждень
+        out.append(f"листи про повідомлення в чаті KA за 7 днів: {m['msgs7']} (у «KA скам»: {m.get('scam7')}); "
+                   f"останній — {m.get('lastMsgH')} год тому" if m.get("lastMsgH", -1) >= 0 else
+                   f"листи про повідомлення в чаті KA за 7 днів: {m['msgs7']} (у «KA скам»: {m.get('scam7')}); за 60 днів — жодного")
     for x in m.get("list") or []:
         where = "спам" if x.get("spam") else "кошик" if x.get("trash") else "вхідні" if x.get("inbox") else "архів"
         out.append(f"   {x['h']} год · {x['from']} · «{x['subj']}» · {x['n']} лист. · {where} · "
