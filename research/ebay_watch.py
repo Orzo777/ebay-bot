@@ -772,14 +772,49 @@ def channel_check(client, iid: str, e: dict) -> bool:
     return not feedback_risk(seller_feedback(lst.get("seller")))["hard"]
 
 
+def channel_scan(client, state: dict, now: datetime):
+    """14.12: одна модель техніки за раз — найновіші вживані «Sofort-Kaufen» з Німеччини → кандидати в канал."""
+    import shortage_watch
+    from main import _request_with_backoff
+    e = deal_channel.next_model(state, deal_channel.models(shortage_watch.WATCH))
+    if not e:
+        return
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ram_prices.json"), encoding="utf-8") as fh:
+            hist = (json.load(fh).get("shortage") or {}).get("hist") or {}
+    except (OSError, ValueError):
+        return
+    ref = deal_channel.ref_price(hist, e[0], now)
+    if ref is None:
+        return
+    params = {"q": e[1], "sort": "newlyListed", "limit": 50,
+              "filter": "buyingOptions:{FIXED_PRICE},conditionIds:{3000},itemLocationCountry:DE,priceCurrency:EUR,"
+                        f"price:[{e[3]}..{e[4]}]"}
+    if e[2]:
+        params["category_ids"] = e[2]
+    CALLS["n"] += 1
+    d = _request_with_backoff("GET", config.EBAY_BROWSE_SEARCH_URL, headers=dict(client._headers(), **HAMBURG_CTX), params=params)
+    seen = state.setdefault("ch_seen", {})
+    for it in d.get("itemSummaries") or []:
+        lst = listing_of(it)
+        if lst["id"] in seen:
+            continue
+        seen[lst["id"]] = now.isoformat()
+        if not deal_channel.fresh(lst, now):
+            continue
+        disc = deal_channel.candidate(e, lst, ref)
+        if disc:
+            print(f"   [канал] {e[0]}: {lst['title'][:60]} — на {disc * 100:.0f}% нижче звичайних оголошень")
+            deal_channel.enqueue(state, lst, e[0], ref, disc, now)
+    cut = (now - timedelta(days=3)).isoformat()
+    state["ch_seen"] = {k: v for k, v in seen.items() if v >= cut}
+
+
 def channel_round(client, state: dict, now: datetime, chat: str):
     send = deal_channel.sender(chat)
     deal_channel.intro_due(state, send, deal_channel.pinner(chat))
-    try:
-        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ram_prices.json"), encoding="utf-8") as fh:
-            deal_channel.market_due(state, now, json.load(fh), send)
-    except (OSError, ValueError):
-        pass
+    if due(state, "ch_scan_at", deal_channel.SCAN_EVERY, now):
+        channel_scan(client, state, now)
     iid = deal_channel.publish_due(state, now, send, lambda i, e: channel_check(client, i, e))
     if iid:
         print(f"   [канал] опубліковано {iid}")
@@ -796,7 +831,7 @@ def poll_once(client, state: dict, dry_run: bool, now: datetime | None = None) -
     calls0, photo0 = CALLS["n"], dict(PHOTO_STATS)
     state["round"] = state.get("round", 0) + 1
     # 01.12: коло — щохвилини; самовивіз, аукціони й сторож — за часом, як і раніше (квота API)
-    chat = None if dry_run else deal_channel.load_cfg().get("chat")   # 14.12: публічний канал RAM-знижок (research/channel.json)
+    chat = None if dry_run else deal_channel.load_cfg().get("chat")   # 14.12: публічний канал знижок на техніку (research/channel.json)
     jobs = [(q, False) for q in active(QUERIES)] + ([(q, True) for q in active(PICKUP_QUERIES)] if due(state, "pickup_at", 360, now) else [])
     merged = {}   # одне оголошення може прийти з обох запитів — самовивіз «прилипає»
     for (q, cat, lo, hi), pickup in jobs:
@@ -823,10 +858,6 @@ def poll_once(client, state: dict, dry_run: bool, now: datetime | None = None) -
         r = evaluate_ebay(lst)
         print(f" - [{why}] {lst['title'][:70]} | {lst['price']:.0f}+{lst['ship'] or 0:.0f}€ -> {r['verdict']}"
               + (f" ({r['reason']})" if r.get("reason") else ""))
-        disc = deal_channel.candidate(r, lst) if chat else None
-        if disc:
-            print(f"   [канал] кандидат: на {disc * 100:.0f}% нижче медіани продажів")
-            deal_channel.enqueue(state, lst, r, disc, now)
         if r["verdict"] not in SEND_VERDICTS:
             continue
         desc = fetch_desc(client, lst["id"])

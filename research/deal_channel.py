@@ -1,18 +1,16 @@
-"""Публічний Telegram-канал з RAM-знижками для покупців у Німеччині (14.12.2026).
+"""Публічний Telegram-канал «Technik-Deals» для покупців у Німеччині (14.12.2026).
 
-Користувач: «максимально автоматизувати і спростити для мене; пам'ятай, для якої аудиторії канал». Аудиторія — ті, хто
-в Німеччині купує вживану оперативку для свого ПК чи ноутбука (дефіцит DRAM — гаряча тема). Їм «угода» — це ціна помітно
-нижче звичайної ціни продажу, а не наш заробіток на перепродажі. Тож у канал іде те, що НАМ не вигідно перепродати, але
-покупцю вигідно купити: повна ціна (з доставкою) між FLOOR і SHARE від медіани продажів того самого типу.
+Користувач: «максимально автоматизувати і спростити для мене»; «канал загалом про техніку»; «ми не робимо собі конкурентів».
+Тож у каналі НІКОЛИ немає того, на чому заробляємо ми, — оперативної пам'яті (будь-якої); консолі — можна (користувач
+14.12). Усе інше — популярна техніка з переліку сторожа дефіциту (shortage_watch.WATCH): відеокарти, процесори, SSD,
+консолі, Steam Deck / ROG Ally, iPad / MacBook / Mac mini, AirPods, Quest, DJI, GoPro, Dyson, Toniebox…
 
-Правила (рішення користувача 14.12):
-  • те, що бот радить купити самому (BUY / NEGOTIATE), у канал не йде ніколи;
-  • лише звичайні посилання eBay (без партнерських), лише RAM — ціни RAM перевірені на продажах; консолі — ні
-    (їхня модель ринкових цін зараз завищена, а помилка в «Marktpreis» у публічному каналі вбиває довіру);
-  • перед публікацією — ті самі перевірки, що для наших карток: опис (дефект, шахрайські фрази), відгуки продавця;
-  • не частіше GAP_MIN хвилин і не більше PER_DAY постів на день — найбільша знижка з черги;
-  • коли лот зник (продано / знято) — пост доповнюється «✅ … nach X Min weg» (доказ, що угоди справжні);
-  • щоранку — «📊 RAM-Preise heute» з нашої таблиці цін; при першому запуску — вітальний пост, закріплений.
+Як шукаємо: по черзі одна модель за раз (раз на SCAN_EVERY с → кожна модель ~раз на годину; ~720 запитів на день),
+найновіші вживані «Sofort-Kaufen» з Німеччини. Угода — повна ціна (з доставкою) між FLOOR і SHARE від p25 вживаних
+оголошень цієї моделі (заміри сторожа дефіциту, ram_prices.json «shortage»). Перед постом — ті самі перевірки, що для
+наших карток (опис, шахрайські фрази, відгуки продавця); продавці з ≥5 відгуками й ≥95%.
+Не частіше GAP_MIN хв і не більше PER_DAY постів на день — найбільша знижка з черги. Лот зник — пост дописується
+«✅ Weg nach ~X Min». При першому запуску — закріплений вітальний пост. Лише звичайні посилання eBay (без партнерських).
 Адреса каналу — research/channel.json («chat»: "@…"); поки null — канал вимкнений.
 """
 import html
@@ -21,21 +19,18 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 
-try:
-    from zoneinfo import ZoneInfo
-    _BERLIN = ZoneInfo("Europe/Berlin")
-except Exception:   # Windows без tzdata — лише для локальних запусків
-    _BERLIN = timezone(timedelta(hours=1))
-
 CFG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "channel.json")
-SHARE, FLOOR = 0.88, 0.45      # повна ціна ≤ 88% медіани продажів (і ≥ 45% — дешевше схоже на шахрая)
+SHARE, FLOOR = 0.85, 0.45      # повна ціна ≤ 85% p25 вживаних оголошень моделі (і ≥ 45% — дешевше схоже на шахрая)
+MIN_REF_N = 10                 # p25 з меншої кількості оголошень — ненадійна база
 PER_DAY, GAP_MIN = 8, 25
 QUEUE_TTL = timedelta(hours=2)  # кандидат у черзі довше — уже не свіжий
 TRACK = timedelta(hours=48)     # скільки стежимо, чи лот зник
 CHECK_EVERY = 600               # с, перевірка «зник?» (bulk getItems — окрема квота 5 000)
-MARKET_HOUR = 8                 # з 8:00 за Берліном — щоденний пост цін
+SCAN_EVERY = 120                # с, одна модель за раз
+FRESH = timedelta(hours=6)
 
-OURS = {"BUY", "BUY-GOOD", "BUY-EXCELLENT", "NEGOTIATE"}
+# Наш бізнес — у публічний канал не потрапляє ніколи (14.12; консолі користувач дозволив)
+_OURS = re.compile(r"\b(?:ram|ddr[345]|so-?dimm|udimm|arbeitsspeicher)\b", re.I)
 
 
 def load_cfg(path: str = CFG_PATH) -> dict:
@@ -46,51 +41,104 @@ def load_cfg(path: str = CFG_PATH) -> dict:
         return {}
 
 
-# ------------------------------------------------------------------------------------------------ тип німецькою
-_TYPE_DE = [(r"ГБ", "GB"), (r"\bкіт\b", "Kit"), (r"\(одна планка\)", "(1 Riegel)"), (r"UDIMM", "Desktop"),
-            (r"SO-DIMM", "Laptop (SO-DIMM)")]
+# 14.12 (пробний прогін): правила сторожа (must/excl) годяться для p25 сотні оголошень, але не для поштучного поста —
+# «PS5 Disc + Samsung 980 Pro» пройшла як PS5 Pro, фігурки Tonies — як Toniebox. Тож для каналу — суворе правило назви
+# на кожну модель: (обов'язково, виключити). Моделі без правила (Toniebox, AirPods — підробки, «NVMe 4TB» — будь-яка,
+# iPad 10 — плутанина поколінь) у канал не йдуть.
+_GPU_X = r"defekt|laptop|notebook|\bpc\b|rechner|komplett|system|kühler|backplate|wasserkühl|bracket|halterung"
+_CPU_X = r"\bpc\b|rechner|bundle|mainboard|\bset\b|\bkit\b|aufrüst|kühler only"
+RULES = {
+    "PS5 Pro": (r"(?:ps5|playstation\s*5)\s*pro\b", r"\bps4\b|nur\s*controller|controller\s*only|dualsense\s*edge"),
+    "Xbox Series S": (r"\bseries\s*s\b", r"series\s*x(?!\s*[|/]\s*s)|controller\s*only|nur\s*controller"),
+    "Switch OLED": (r"\bswitch\b.*\boled\b|\boled[- ]?modell", r"switch\s*2|\blite\b|nur\s*(?:dock|joy)"),
+    "Steam Deck OLED": (r"steam\s*deck.*\boled\b", r"\bdock\b only|nur\s*dock"),
+    "Steam Deck LCD": (r"steam\s*deck", r"\boled\b|nur\s*dock|\bdock\b only"),
+    "ROG Ally": (r"\brog\s*ally\b", r"ally\s*x\b"),
+    "PlayStation Portal": (r"playstation\s*portal|\bps\s*portal", r""),
+    "Meta Quest 3": (r"quest\s*3\b(?!\s*s)", r"quest\s*3s"),
+    "RTX 3060 12GB": (r"rtx\s*3060(?!\s*ti).*12\s*gb|12\s*gb.*rtx\s*3060(?!\s*ti)", _GPU_X),
+    "RTX 4060": (r"rtx\s*4060(?!\s*ti)", _GPU_X),
+    "RTX 4060 Ti": (r"rtx\s*4060\s*ti", _GPU_X),
+    "RTX 4070": (r"rtx\s*4070(?!\s*(?:ti|super))", _GPU_X),
+    "RTX 4070 Super": (r"rtx\s*4070\s*super", _GPU_X + r"|ti\s*super"),
+    "RTX 3080": (r"rtx\s*3080(?!\s*ti)", _GPU_X),
+    "RTX 3090": (r"rtx\s*3090(?!\s*ti)", _GPU_X),
+    "RTX 5060 Ti 16GB": (r"rtx\s*5060\s*ti.*16\s*gb|16\s*gb.*rtx\s*5060\s*ti", _GPU_X),
+    "RTX 5070": (r"rtx\s*5070(?!\s*ti)", _GPU_X),
+    "RTX 5070 Ti": (r"rtx\s*5070\s*ti", _GPU_X),
+    "RX 6700 XT": (r"rx\s*6700\s*xt", _GPU_X),
+    "RX 7800 XT": (r"rx\s*7800\s*xt", _GPU_X),
+    "RX 9070 XT": (r"rx\s*9070\s*xt", _GPU_X),
+    "Ryzen 7 7800X3D": (r"7800\s*x3d", _CPU_X),
+    "Ryzen 7 5800X3D": (r"5800\s*x3d", _CPU_X),
+    "Samsung 990 Pro 2TB": (r"990\s*pro.*2\s*tb|2\s*tb.*990\s*pro", r"1\s*tb|4\s*tb"),
+    "iPad Air M2": (r"ipad\s*air.*\bm2\b", r"hülle|case|cover|tastatur only|\bm1\b|\bm3\b"),
+    "MacBook Air M1": (r"macbook\s*air.*\bm1\b", r"\bm2\b|\bm3\b|\bm4\b|\bpro\b|hülle|case|tasche"),
+    "MacBook Air M2": (r"macbook\s*air.*\bm2\b", r"\bm1\b|\bm3\b|\bm4\b|\bpro\b|15|hülle|case|tasche"),
+    "Mac mini M4": (r"mac\s*mini.*\bm4\b", r"m4\s*pro"),
+    "DJI Mini 4 Pro": (r"mini\s*4\s*pro", r"\bnur\b|akku|propeller|fernbedienung only|controller only|ersatz"),
+    "GoPro Hero 12": (r"hero\s*12\b", r"akku|gehäuse|halterung|case|\bnur\b"),
+    "Dyson V15": (r"\bv15\b", r"akku|zubehör|aufsatz|düse|ersatz|filter|bürste|\bnur\b"),
+    "Raspberry Pi 5 8GB": (r"pi\s*5\b.*8\s*gb|8\s*gb.*pi\s*5\b", r"gehäuse only|case only|\bnur\b"),
+}
+# Для всіх: несправне, «лише коробка», пошук / обмін, заблоковане
+_ALL_X = re.compile(r"defekt|ersatzteil|bastler|kaputt|gesperrt|icloud|blacklist|leerkarton|nur\s*(?:die\s*)?(?:ovp|karton|box|hülle)"
+                    r"|\bovp\s*only|\bsuche\b|\btausch|attrappe|dummy", re.I)
 
 
-def german_type(t: str) -> str:
-    """«DDR5 UDIMM 32 ГБ (2×16) кіт · фірмовий · від 6000 МГц» → «DDR5 Desktop 32 GB (2×16) Kit»."""
-    s = str(t or "").split(" · ")[0].strip()
-    for a, b in _TYPE_DE:
-        s = re.sub(a, b, s)
-    return s
+def models(watch: list) -> list:
+    """Моделі сторожа дефіциту, для яких є суворе правило назви, і без наших категорій (RAM)."""
+    return [e for e in watch if e[0] in RULES and not _OURS.search(e[0]) and not _OURS.search(e[1])]
+
+
+def title_ok(name: str, title: str) -> bool:
+    inc, exc = RULES.get(name, ("", ""))
+    t = str(title or "")
+    return bool(inc) and bool(re.search(inc, t, re.I)) and not (exc and re.search(exc, t, re.I)) and not _ALL_X.search(t) \
+        and not _OURS.search(t)
+
+
+def ref_price(hist: dict, name: str, today: datetime) -> float | None:
+    """p25 вживаних оголошень моделі з останнього заміру сторожа (не старшого за 14 днів, ≥ MIN_REF_N оголошень)."""
+    h = (hist or {}).get(name) or []
+    if not h:
+        return None
+    d, p25, _med, n = h[-1][:4]
+    if n < MIN_REF_N or (today.date() - datetime.fromisoformat(d).date()).days > 14:
+        return None
+    return float(p25)
 
 
 # ------------------------------------------------------------------------------------------------ відбір
-def candidate(r: dict, lst: dict) -> float | None:
-    """→ знижка (0.12 = на 12% нижче медіани продажів) або None. Лише RAM, лише не наші угоди, лише з доставкою."""
-    if r.get("verdict") in OURS or "total" not in r or "median_sale" not in r or "buy_cost" not in r:
+def candidate(entry: tuple, lst: dict, ref: float | None) -> float | None:
+    """→ знижка (0.2 = на 20% нижче звичайних оголошень) або None."""
+    name, _q, _cat, lo, hi, _must, _excl = entry
+    if ref is None or lst.get("price") is None or lst.get("ship") is None or lst.get("group"):
         return None
-    if r.get("pickup") or lst.get("ship") is None or lst.get("group") or r.get("single_module_warning"):
+    if not title_ok(name, lst.get("title")):
         return None
     if int(lst.get("fb") or 0) < 5 or (lst.get("pct") is not None and float(lst["pct"]) < 95):   # публічно — лише перевірені продавці
         return None
-    med, cost = float(r["median_sale"]), float(r["buy_cost"])
-    if med <= 0 or not FLOOR * med <= cost <= SHARE * med:
+    cost = float(lst["price"]) + float(lst["ship"])
+    if not lo <= cost <= hi or not FLOOR * ref <= cost <= SHARE * ref:
         return None
-    return round(1 - cost / med, 3)
+    return round(1 - cost / ref, 3)
 
 
 def _num(x: float) -> str:
     return f"{x:,.0f}".replace(",", ".")
 
 
-def post_text(r: dict, lst: dict, disc: float) -> str:
+def post_text(name: str, lst: dict, ref: float, disc: float) -> str:
     title = html.escape(str(lst.get("title") or "")[:90])
-    cost, med = float(r["buy_cost"]), float(r["median_sale"])
-    ship = lst.get("ship") or 0
+    ship = float(lst.get("ship") or 0)
+    cost = float(lst["price"]) + ship
     lines = [f"🔥 <b>{title}</b>",
-             f"🧩 {html.escape(german_type(r.get('type', '')))}",
              f"💶 <b>{_num(cost)} €</b> inkl. Versand" + (f" ({_num(lst['price'])} € + {ship:.2f} € Versand)".replace(f"{ship:.2f}", f"{ship:.2f}".replace(".", ",")) if ship else ""),
-             f"📉 Üblicher Verkaufspreis gebraucht: ~{_num(med)} € → <b>{disc * 100:.0f} % günstiger</b>"]
+             f"📉 {html.escape(name)} gebraucht sonst meist ab ~{_num(ref)} € → <b>{disc * 100:.0f} % günstiger</b>"]
     who = []
     if lst.get("fb") is not None:
-        who.append(f"Verkäufer: {int(lst['fb'])} Bewertungen" + (f", {lst['pct']:.0f} % positiv" if lst.get("pct") else ""))
-    if lst.get("country") and lst["country"] != "DE":
-        who.append(f"Versand aus {lst['country']}")
+        who.append(f"Verkäufer: {int(lst['fb'])} Bewertungen" + (f", {float(lst['pct']):.0f} % positiv" if lst.get("pct") else ""))
     if lst.get("offer"):
         who.append("Preisvorschlag möglich")
     if who:
@@ -103,23 +151,20 @@ def keyboard(url: str) -> str:
     return json.dumps({"inline_keyboard": [[{"text": "🔗 Zum Angebot auf eBay", "url": url}]]}, ensure_ascii=False)
 
 
-def enqueue(state: dict, lst: dict, r: dict, disc: float, now: datetime):
+def enqueue(state: dict, lst: dict, name: str, ref: float, disc: float, now: datetime):
     q = state.setdefault("ch_queue", {})
     if lst["id"] in q or lst["id"] in state.get("ch_posted", {}):
         return
     q[lst["id"]] = {"at": now.isoformat(), "disc": disc, "url": lst.get("url"), "created": lst.get("created"),
-                    "text": post_text(r, lst, disc), "seller": lst.get("seller"), "lst": {k: v for k, v in lst.items() if k != "images"},
-                    "quick": r.get("quick_sale", 0)}
+                    "text": post_text(name, lst, ref, disc), "lst": {k: v for k, v in lst.items() if k != "images"}, "quick": ref}
 
 
 def _today_posts(state: dict, now: datetime) -> int:
-    d = now.astimezone(_BERLIN).date().isoformat()
-    return sum(1 for p in state.get("ch_posted", {}).values()
-               if datetime.fromisoformat(p["at"]).astimezone(_BERLIN).date().isoformat() == d and not p.get("market"))
+    return sum(1 for p in state.get("ch_posted", {}).values() if now - datetime.fromisoformat(p["at"]) < timedelta(hours=24))
 
 
 def publish_due(state: dict, now: datetime, send, check=None) -> str | None:
-    """Найбільша знижка з черги, якщо можна (пауза, ліміт на день). check(item_id, entry) → True, якщо лот можна
+    """Найбільша знижка з черги, якщо можна (пауза, ліміт за 24 год). check(item_id, entry) → True, якщо лот можна
     публікувати (опис, продавець); False — викидаємо. → item_id опублікованого або None."""
     q = state.setdefault("ch_queue", {})
     for k in [k for k, v in q.items() if now - datetime.fromisoformat(v["at"]) > QUEUE_TTL]:
@@ -153,10 +198,10 @@ def gone_text(p: dict, now: datetime) -> str:
 
 
 def update_gone(state: dict, now: datetime, fetch_avail, edit) -> int:
-    """fetch_avail([item_id…]) → {item_id: True (ще є) / False (продано / знято)}; лоти, яких немає у відповіді, — зникли.
+    """fetch_avail([item_id…]) → {item_id: True (ще є) / False}; лоти, яких немає у відповіді, — зникли.
     edit(message_id, text) — дописати «✅ weg». → скільки постів позначено."""
     posted = state.get("ch_posted", {})
-    live = [k for k, p in posted.items() if not p.get("gone") and not p.get("market") and now - datetime.fromisoformat(p["at"]) < TRACK]
+    live = [k for k, p in posted.items() if not p.get("gone") and now - datetime.fromisoformat(p["at"]) < TRACK]
     n = 0
     for i in range(0, len(live), 20):
         chunk = live[i:i + 20]
@@ -178,56 +223,12 @@ def update_gone(state: dict, now: datetime, fetch_avail, edit) -> int:
     return n
 
 
-# ------------------------------------------------------------------------------------------------ щоденні ціни
-MARKET_TYPES = [("ddr5|udimm|0|32|2", "DDR5 Desktop 32 GB (2×16)"), ("ddr5|udimm|0|64|2", "DDR5 Desktop 64 GB (2×32)"),
-                ("ddr5|sodimm|0|32|2", "DDR5 Laptop 32 GB (2×16)"), ("ddr5|sodimm|0|64|2", "DDR5 Laptop 64 GB (2×32)"),
-                ("ddr4|udimm|0|32|2", "DDR4 Desktop 32 GB (2×16)"), ("ddr4|udimm|0|64|2", "DDR4 Desktop 64 GB (2×32)"),
-                ("ddr4|sodimm|0|32|2", "DDR4 Laptop 32 GB (2×16)")]
-
-
-def market_text(prices: dict, today: str) -> str | None:
-    types = prices.get("types") or {}
-    rows = []
-    for key, label in MARKET_TYPES:
-        v = types.get(key)
-        if not v or not v.get("p25") or not v.get("med"):
-            continue
-        trend = ""
-        h = [x for x in (v.get("hist") or []) if x[0] < today]
-        old = [x for x in h if (datetime.fromisoformat(today) - datetime.fromisoformat(x[0])).days >= 7]
-        if old and old[-1][1]:
-            ch = (v["p25"] - old[-1][1]) / old[-1][1]
-            trend = " ↗️" if ch >= 0.03 else " ↘️" if ch <= -0.03 else " ➡️"
-        rows.append(f"• {label}: <b>{_num(v['p25'])}–{_num(v['med'])} €</b>{trend}")
-    if not rows:
-        return None
-    d = datetime.fromisoformat(today)
-    return "\n".join([f"📊 <b>RAM-Preise heute</b> ({d:%d.%m.})", "<i>So viel bringen gebrauchte Kits gerade wirklich (eBay.de, inkl. Versand):</i>",
-                      "", *rows, "", "Alles deutlich darunter landet hier im Kanal. ↗️↘️ = Trend zur Vorwoche."])
-
-
-def market_due(state: dict, now: datetime, prices: dict, send) -> bool:
-    loc = now.astimezone(_BERLIN)
-    today = loc.date().isoformat()
-    if loc.hour < MARKET_HOUR or state.get("ch_market") == today:
-        return False
-    text = market_text(prices, today)
-    state["ch_market"] = today
-    if not text:
-        return False
-    mid = send(text, None)
-    if mid:
-        state.setdefault("ch_posted", {})["market-" + today] = {"m": mid, "at": now.isoformat(), "text": text, "market": True}
-    return bool(mid)
-
-
-INTRO = ("👋 <b>Willkommen bei den RAM-Deals!</b>\n\n"
-         "Hier landen gebrauchte Arbeitsspeicher-Angebote auf eBay.de, die <b>deutlich unter dem üblichen Verkaufspreis</b> liegen – "
-         "DDR4 und DDR5, Desktop und Laptop.\n\n"
-         "🤖 Ein Bot prüft rund um die Uhr jedes neue Angebot: Preis gegen echte Verkaufspreise, Beschreibung, Verkäuferbewertungen. "
+INTRO = ("👋 <b>Willkommen bei den Technik-Deals!</b>\n\n"
+         "Hier landen gebrauchte Technik-Angebote auf eBay.de, die <b>deutlich unter dem üblichen Preis</b> liegen – "
+         "Grafikkarten, Konsolen, Prozessoren, SSDs, Apple, Steam Deck, Drohnen, Kopfhörer und mehr.\n\n"
+         "🤖 Ein Bot prüft rund um die Uhr jedes neue Angebot: Preis gegen den Markt, Beschreibung, Verkäuferbewertungen. "
          "Fakes und Betrugsversuche werden aussortiert.\n"
-         "📊 Jeden Morgen: aktuelle RAM-Preise.\n"
-         "✅ Ist ein Angebot weg, steht es am Post – meist nach wenigen Minuten. Benachrichtigungen an lassen lohnt sich.\n\n"
+         "✅ Ist ein Angebot weg, steht es am Post – oft nach wenigen Minuten. Benachrichtigungen an lassen lohnt sich.\n\n"
          "Alle Käufe laufen direkt über eBay mit Käuferschutz. Kein Affiliate, keine Werbung.")
 
 
@@ -242,6 +243,21 @@ def intro_due(state: dict, send, pin) -> bool:
         except Exception as e:
             print(f"   [канал] закріпити: {e.__class__.__name__}")
     return bool(mid)
+
+
+def next_model(state: dict, ms: list) -> tuple | None:
+    if not ms:
+        return None
+    i = state.get("ch_i", 0) % len(ms)
+    state["ch_i"] = i + 1
+    return ms[i]
+
+
+def fresh(lst: dict, now: datetime) -> bool:
+    try:
+        return now - datetime.fromisoformat(str(lst.get("created")).replace("Z", "+00:00")) <= FRESH
+    except ValueError:
+        return False
 
 
 # ------------------------------------------------------------------------------------------------ Telegram / eBay
