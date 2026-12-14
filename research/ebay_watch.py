@@ -30,6 +30,7 @@ import config
 from console_alert import alerts_on as console_alerts_on, evaluate_console
 from ka_listing_check import _CONTACT, _PAYMENT
 import backup_mail
+import deal_channel
 import health
 from photo_check import STATS as PHOTO_STATS
 from photo_check import ebay_images, photo_line
@@ -759,6 +760,35 @@ def due(state: dict, key: str, sec: int, now: datetime) -> bool:
     return True
 
 
+def channel_check(client, iid: str, e: dict) -> bool:
+    """14.12: перед публікацією в канал — ті самі перевірки, що для наших карток: опис і відгуки продавця."""
+    lst = e.get("lst") or {}
+    desc = fetch_desc(client, iid)
+    if broken_reason(desc):
+        return False
+    risk = risk_of(dict(lst, id=iid), desc, e.get("quick", 0))
+    if risk["hard"]:
+        return False
+    return not feedback_risk(seller_feedback(lst.get("seller")))["hard"]
+
+
+def channel_round(client, state: dict, now: datetime, chat: str):
+    send = deal_channel.sender(chat)
+    deal_channel.intro_due(state, send, deal_channel.pinner(chat))
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ram_prices.json"), encoding="utf-8") as fh:
+            deal_channel.market_due(state, now, json.load(fh), send)
+    except (OSError, ValueError):
+        pass
+    iid = deal_channel.publish_due(state, now, send, lambda i, e: channel_check(client, i, e))
+    if iid:
+        print(f"   [канал] опубліковано {iid}")
+    if due(state, "ch_gone_at", deal_channel.CHECK_EVERY, now):
+        n = deal_channel.update_gone(state, now, deal_channel.avail_fetcher(client, ITEM_URL, CALLS), deal_channel.editor(chat))
+        if n:
+            print(f"   [канал] позначено «weg»: {n}")
+
+
 def poll_once(client, state: dict, dry_run: bool, now: datetime | None = None) -> int:
     now = now or datetime.now(timezone.utc)
     first_run = not state.get("items")
@@ -766,6 +796,7 @@ def poll_once(client, state: dict, dry_run: bool, now: datetime | None = None) -
     calls0, photo0 = CALLS["n"], dict(PHOTO_STATS)
     state["round"] = state.get("round", 0) + 1
     # 01.12: коло — щохвилини; самовивіз, аукціони й сторож — за часом, як і раніше (квота API)
+    chat = None if dry_run else deal_channel.load_cfg().get("chat")   # 14.12: публічний канал RAM-знижок (research/channel.json)
     jobs = [(q, False) for q in active(QUERIES)] + ([(q, True) for q in active(PICKUP_QUERIES)] if due(state, "pickup_at", 360, now) else [])
     merged = {}   # одне оголошення може прийти з обох запитів — самовивіз «прилипає»
     for (q, cat, lo, hi), pickup in jobs:
@@ -792,6 +823,10 @@ def poll_once(client, state: dict, dry_run: bool, now: datetime | None = None) -
         r = evaluate_ebay(lst)
         print(f" - [{why}] {lst['title'][:70]} | {lst['price']:.0f}+{lst['ship'] or 0:.0f}€ -> {r['verdict']}"
               + (f" ({r['reason']})" if r.get("reason") else ""))
+        disc = deal_channel.candidate(r, lst) if chat else None
+        if disc:
+            print(f"   [канал] кандидат: на {disc * 100:.0f}% нижче медіани продажів")
+            deal_channel.enqueue(state, lst, r, disc, now)
         if r["verdict"] not in SEND_VERDICTS:
             continue
         desc = fetch_desc(client, lst["id"])
@@ -829,6 +864,11 @@ def poll_once(client, state: dict, dry_run: bool, now: datetime | None = None) -
             # 18.10 (воронка в тижневому звіті): скільки «бери» / «торгуйся» дійшло до тебе
             health.bump(state, "ebay_v_" + ("buy" if str(r.get("verdict")).startswith("BUY") else "neg"), 1, now)
         sent += 1
+    if chat:
+        try:
+            channel_round(client, state, now, chat)
+        except Exception as e:   # канал ніколи не валить основного сторожа
+            print(f"   [канал] {e.__class__.__name__}: {str(e)[:120]}")
     if due(state, "auction_at", 360, now):   # аукціони — раз на ~6 хв (квота API): у вікно 20 хв потрапляємо щонайменше двічі
         for q, cat, lo, hi in active(AUCTION_QUERIES):
             try:
