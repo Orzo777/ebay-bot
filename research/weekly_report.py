@@ -18,6 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 sys.path.insert(0, ".")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import deal_channel
 import health
 import sell
 
@@ -337,6 +338,9 @@ def search(ebay: dict, ka: dict, rows: list[dict], today: date) -> list[str]:
            f"• Куплено за тиждень: {len(bought)} (KA {sum(1 for r in bought if 'Klein' in str(r.get('src')) or 'Самовивіз' in str(r.get('src')))}, "
            f"eBay {sum(1 for r in bought if 'eBay' in str(r.get('src')))})"]
     out += funnel(e, k, bought)
+    ch = deal_channel.summary_line(deal_channel.summary(ebay, end, 168), "за тиждень")   # 14.12: публічний канал
+    if ch:
+        out.append("• " + ch[2:].strip())
     subs = {}
     for key, v in k.items():
         if key.startswith("sub_mails|"):

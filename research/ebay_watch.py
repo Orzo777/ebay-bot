@@ -760,16 +760,18 @@ def due(state: dict, key: str, sec: int, now: datetime) -> bool:
     return True
 
 
-def channel_check(client, iid: str, e: dict) -> bool:
+def channel_check(client, iid: str, e: dict, state: dict | None = None) -> bool:
     """14.12: перед публікацією в канал — ті самі перевірки, що для наших карток: опис і відгуки продавця."""
     lst = e.get("lst") or {}
     desc = fetch_desc(client, iid)
-    if broken_reason(desc):
+    cost = float(lst.get("price") or 0) + float(lst.get("ship") or 0)
+    why = (["дефект"] if broken_reason(desc) else []) or risk_of(dict(lst, id=iid), desc, e.get("quick", 0))["hard"] \
+        or feedback_risk(seller_feedback(lst.get("seller")))["hard"]
+    if why:   # 14.12: відсіяне — матеріал для «Betrugsmasche der Woche»
+        if state is not None:
+            deal_channel.block(state, datetime.now(timezone.utc), lst.get("title"), cost, e.get("quick", 0), deal_channel.why_de(why))
         return False
-    risk = risk_of(dict(lst, id=iid), desc, e.get("quick", 0))
-    if risk["hard"]:
-        return False
-    return not feedback_risk(seller_feedback(lst.get("seller")))["hard"]
+    return True
 
 
 def channel_scan(client, state: dict, now: datetime):
@@ -802,6 +804,9 @@ def channel_scan(client, state: dict, now: datetime):
         seen[lst["id"]] = now.isoformat()
         if not deal_channel.fresh(lst, now):
             continue
+        if (deal_channel.title_ok(e[0], lst["title"]) and lst["ship"] is not None and lst["price"] is not None
+                and lst["price"] + lst["ship"] < deal_channel.FLOOR * ref):   # 14.12: «нереально дешево» — для «Betrugsmasche»
+            deal_channel.block(state, now, lst["title"], lst["price"] + lst["ship"], ref, "Preis unrealistisch niedrig")
         disc = deal_channel.candidate(e, lst, ref)
         if disc:
             print(f"   [канал] {e[0]}: {lst['title'][:60]} — на {disc * 100:.0f}% нижче звичайних оголошень")
@@ -813,9 +818,18 @@ def channel_scan(client, state: dict, now: datetime):
 def channel_round(client, state: dict, now: datetime, chat: str):
     send = deal_channel.sender(chat)
     deal_channel.intro_due(state, send, deal_channel.pinner(chat))
+    deal_channel.subs_due(state, now, deal_channel.member_counter(chat))   # 14.12: раз на добу — для звітів
     if due(state, "ch_scan_at", deal_channel.SCAN_EVERY, now):
         channel_scan(client, state, now)
-    iid = deal_channel.publish_due(state, now, send, lambda i, e: channel_check(client, i, e))
+    iid = deal_channel.publish_due(state, now, send, lambda i, e: channel_check(client, i, e, state))
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ram_prices.json"), encoding="utf-8") as fh:
+            hist = (json.load(fh).get("shortage") or {}).get("hist") or {}
+    except (OSError, ValueError):
+        hist = {}
+    ex = deal_channel.extra_due(state, now, hist, send, deal_channel.poller(chat))
+    if ex:
+        print(f"   [канал] додатковий пост: {ex}")
     if iid:
         print(f"   [канал] опубліковано {iid}")
     if due(state, "ch_gone_at", deal_channel.CHECK_EVERY, now):

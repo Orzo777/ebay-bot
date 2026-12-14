@@ -19,6 +19,12 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 
+try:
+    from zoneinfo import ZoneInfo
+    _BERLIN = ZoneInfo("Europe/Berlin")
+except Exception:   # Windows без tzdata — лише для локальних запусків
+    _BERLIN = timezone(timedelta(hours=1))
+
 CFG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "channel.json")
 SHARE, FLOOR = 0.85, 0.45      # повна ціна ≤ 85% p25 вживаних оголошень моделі (і ≥ 45% — дешевше схоже на шахрая)
 MIN_REF_N = 10                 # p25 з меншої кількості оголошень — ненадійна база
@@ -180,19 +186,23 @@ def publish_due(state: dict, now: datetime, send, check=None) -> str | None:
         if not mid:
             return None
         state.setdefault("ch_posted", {})[iid] = {"m": mid, "at": now.isoformat(), "text": e["text"], "url": e["url"],
-                                                  "created": e.get("created")}
+                                                  "created": e.get("created"), "disc": e.get("disc")}
         state["ch_last"] = now.isoformat()
         return iid
     return None
 
 
 # ------------------------------------------------------------------------------------------------ «✅ weg nach X Min»
-def gone_text(p: dict, now: datetime) -> str:
+def gone_minutes(p: dict, now: datetime) -> int:
     try:
         t0 = datetime.fromisoformat(str(p.get("created") or p["at"]).replace("Z", "+00:00"))
     except ValueError:
         t0 = datetime.fromisoformat(p["at"])
-    mins = max(1, round((now - t0).total_seconds() / 60))
+    return max(1, round((now - t0).total_seconds() / 60))
+
+
+def gone_text(p: dict, now: datetime) -> str:
+    mins = gone_minutes(p, now)
     span = f"{mins} Min" if mins < 120 else f"{mins // 60} Std"
     return f"✅ <b>Weg nach ~{span}</b> – verkauft oder vom Verkäufer beendet.\n\n" + p["text"]
 
@@ -216,11 +226,56 @@ def update_gone(state: dict, now: datetime, fetch_avail, edit) -> int:
             p = posted[iid]
             edit(p["m"], gone_text(p, now))
             p["gone"] = now.isoformat()
+            p["gone_min"] = gone_minutes(p, now)
             n += 1
     cut = now - timedelta(days=7)
     for k in [k for k, p in posted.items() if datetime.fromisoformat(p["at"]) < cut]:
         del posted[k]
     return n
+
+
+# ------------------------------------------------------------------------------------------------ статистика (14.12)
+# Користувач: «вести статистику, як у мене в акаунт-сейлс». Підписники — раз на добу (getChatMemberCount) у state
+# «ch_subs»; пости й «розібрали» — з ch_posted. Перегляди й кліки Bot API не віддає (статистика каналу в самому
+# Telegram — з 50+ підписників).
+def subs_due(state: dict, now: datetime, count) -> int | None:
+    today = now.date().isoformat()
+    h = state.setdefault("ch_subs", [])
+    if h and h[-1][0] == today:
+        return None
+    n = count()
+    if n is None:
+        return None
+    h.append([today, int(n)])
+    del h[:-60]
+    return int(n)
+
+
+def summary(state: dict, now: datetime, hours: int = 24) -> dict | None:
+    """→ {subs, subs_d, posts, gone, gone_med} за останні `hours` годин або None, якщо каналу ще немає."""
+    subs = state.get("ch_subs") or []
+    posted = state.get("ch_posted") or {}
+    if not subs and not posted:
+        return None
+    cut = now - timedelta(hours=hours)
+    posts = [p for p in posted.values() if datetime.fromisoformat(p["at"]) >= cut]
+    gone = sorted(p["gone_min"] for p in posted.values() if p.get("gone") and datetime.fromisoformat(p["gone"]) >= cut and p.get("gone_min"))
+    old = [x for x in subs if (now.date() - datetime.fromisoformat(x[0]).date()).days >= max(1, hours // 24)]
+    cur = subs[-1][1] if subs else None
+    return {"subs": cur, "subs_d": (cur - old[-1][1]) if cur is not None and old else None, "posts": len(posts),
+            "gone": len(gone), "gone_med": gone[len(gone) // 2] if gone else None}
+
+
+def summary_line(s: dict | None, period: str = "за добу") -> str | None:
+    if not s:
+        return None
+    parts = []
+    if s.get("subs") is not None:
+        parts.append(f"підписників {s['subs']}" + (f" ({s['subs_d']:+d} {period})" if s.get("subs_d") is not None else ""))
+    parts.append(f"постів {s['posts']}")
+    if s["gone"]:
+        parts.append(f"розібрали {s['gone']} (медіана {s['gone_med']} хв)")
+    return "📣 Tech Snipe: " + " · ".join(parts)
 
 
 INTRO = ("👋 <b>Willkommen bei den Technik-Deals!</b>\n\n"
@@ -271,6 +326,12 @@ def tg(method: str, data: dict) -> dict:
     return js
 
 
+def member_counter(chat: str):
+    def count() -> int | None:
+        return tg("getChatMemberCount", {"chat_id": chat}).get("result")
+    return count
+
+
 def sender(chat: str):
     def send(text: str, markup: str | None) -> int | None:
         data = {"chat_id": chat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": "true"}
@@ -306,3 +367,160 @@ def avail_fetcher(client, item_url: str, calls: dict):
             out[it.get("itemId")] = av.get("estimatedAvailabilityStatus", "IN_STOCK") != "OUT_OF_STOCK"
         return out
     return fetch
+
+
+# ------------------------------------------------------------------------------------------------ контент каналу (14.12)
+# Користувач: «багато різних плюшок, щоб це були не тільки вигідні повідомлення — бо це був би бот, а більше як канал».
+# Розклад (за Берліном), по одному додатковому посту за раз, у ліміт угод не входять:
+#   щодня ≥20:00 — «Tagesbilanz» (якщо сьогодні були угоди); пн ≥10:00 — «Preis-Check» (ціни популярних моделей,
+#   тренд за ~2 тижні); ср ≥18:00 — «Kauf-Tipp» (по черзі з TIPS); пт ≥18:00 — «Betrugsmasche der Woche» (що бот
+#   відсіяв, без посилання; якщо нічого — порада); нд ≥12:00 — опитування «що ще стежити».
+TIPS = [
+    ("Gebrauchte Grafikkarte prüfen",
+     "Lass dir vor dem Kauf ein kurzes Video vom Stresstest (z. B. 3DMark oder FurMark, 10 Min) mit Temperaturanzeige schicken. "
+     "Nach Erhalt sofort selbst 30 Min testen: Temperaturen über ~85 °C, Artefakte oder Abstürze → direkt über eBay reklamieren."),
+    ("Konsole: Sperre ausschließen",
+     "Bei PS5 und Xbox nach dem Kauf sofort auf Werkseinstellungen zurücksetzen und mit dem eigenen Konto anmelden. "
+     "Kommt eine Sperre oder ein Netzwerkfehler, innerhalb der eBay-Frist reklamieren – dafür ist der Käuferschutz da."),
+    ("Nur über eBay bezahlen",
+     "Der Käuferschutz gilt nur bei Zahlung über die eBay-Kasse. PayPal „Freunde & Familie“, Überweisung oder ein Link "
+     "per WhatsApp/E-Mail = kein Schutz. Verlangt ein Verkäufer das, Finger weg."),
+    ("„Neu & OVP“ zum halben Preis",
+     "Neuware weit unter Marktpreis von einem Konto ohne Bewertungen ist fast immer Betrug – oft gehackte Konten. "
+     "Unser Bot sortiert solche Angebote aus, aber prüf bei jedem Kauf trotzdem kurz das Verkäuferprofil."),
+    ("MacBook: Aktivierungssperre",
+     "Vor dem Kauf fragen, ob „Wo ist?“/iCloud abgemeldet ist. Nach Erhalt: Systemeinstellungen prüfen, Akku-Zykluszahl "
+     "unter Systeminformationen → Stromversorgung ansehen. Unter ~300 Zyklen ist der Akku meist gut."),
+    ("Steam Deck & ROG Ally",
+     "Beide Sticks auf Drift testen, Akku einmal voll laden und Laufzeit schätzen, Display auf Pixelfehler prüfen. "
+     "Bei Problemen sofort melden – nicht erst nach Wochen."),
+    ("Gebrauchte SSD",
+     "Mit CrystalDiskInfo (Windows) Gesundheitszustand und geschriebene TB prüfen. Unter 90 % Gesundheit sollte der Preis "
+     "deutlich niedriger sein."),
+    ("Drohne von DJI",
+     "Der Verkäufer muss die Drohne aus seinem DJI-Konto lösen, sonst kannst du sie nicht aktivieren. Nach Absturzspuren "
+     "an Armen und Gimbal fragen und Fotos davon verlangen."),
+    ("Preisvorschlag richtig nutzen",
+     "Bei „Preisvorschlag“ 10–15 % unter dem Preis anbieten, freundlich und schnell. Viele Verkäufer haben eine "
+     "automatische Annahme-Grenze – wer zuerst bietet, gewinnt."),
+    ("Abholung statt Versand",
+     "Bei Abholung immer vor Ort testen und erst danach bar zahlen. Kein Strom/Bildschirm vor Ort? Dann lieber Versand "
+     "mit Käuferschutz."),
+]
+PRICE_MODELS = ["RTX 4060", "RTX 4070", "RTX 3080", "RX 7800 XT", "PS5 Pro", "Xbox Series S", "Switch OLED",
+                "Steam Deck OLED", "MacBook Air M1", "DJI Mini 4 Pro"]
+POLL = ("Welche Technik sollen wir zusätzlich beobachten?",
+        ["Grafikkarten", "Konsolen", "Apple (iPhone, iPad, Mac)", "Gaming-Handhelds", "Kameras & Drohnen", "Smartwatches & Kopfhörer"])
+_WHY_DE = [(r"whatsapp|телефон|e-mail|поза eBay", "Kontakt außerhalb von eBay (WhatsApp/E-Mail) verlangt"),
+           (r"переказ|paypal", "Zahlung außerhalb von eBay verlangt"),
+           (r"новий акаунт|без відгуків", "neues Konto ohne Bewertungen"),
+           (r"негативний", "negative Bewertungen"),
+           (r"скаржились|не прийшов|не отримав", "Käufer beschwerten sich: Ware nicht erhalten / nicht wie beschrieben"),
+           (r"дефект", "Defekt nur versteckt in der Beschreibung"),
+           (r"ціна|нижче", "Preis unrealistisch niedrig")]
+
+
+def why_de(reasons: list[str]) -> str:
+    t = " ".join(reasons).lower()
+    for rx, de in _WHY_DE:
+        if re.search(rx, t):
+            return de
+    return "mehrere Warnzeichen"
+
+
+def block(state: dict, now: datetime, title: str, cost: float, ref: float, why: str):
+    """Що бот відсіяв (для «Betrugsmasche der Woche»); 14 днів."""
+    b = state.setdefault("ch_blocked", [])
+    b.append({"at": now.isoformat(), "title": str(title)[:90], "cost": round(cost), "ref": round(ref), "why": why})
+    cut = (now - timedelta(days=14)).isoformat()
+    state["ch_blocked"] = [x for x in b if x["at"] >= cut][-50:]
+
+
+def recap_text(state: dict, now: datetime) -> str | None:
+    loc = now.astimezone(_BERLIN).date()
+    posts = [p for p in (state.get("ch_posted") or {}).values() if datetime.fromisoformat(p["at"]).astimezone(_BERLIN).date() == loc]
+    if not posts:
+        return None
+    gone = sorted(p["gone_min"] for p in posts if p.get("gone_min"))
+    best = max((p.get("disc") or 0) for p in posts)
+    lines = [f"🌙 <b>Tagesbilanz {loc:%d.%m.}</b>", f"• {len(posts)} Deal{'s' if len(posts) != 1 else ''} gepostet"
+             + (f", bis zu <b>{best * 100:.0f} %</b> unter dem üblichen Preis" if best else "")]
+    if gone:
+        lines.append(f"• {len(gone)} davon schon weg – der schnellste nach <b>{gone[0]} Min</b>")
+    lines.append("Benachrichtigungen an lassen – die besten Angebote sind oft in Minuten verkauft. 🔔")
+    return "\n".join(lines)
+
+
+def price_text(hist: dict, now: datetime) -> str | None:
+    rows = []
+    for name in PRICE_MODELS:
+        h = (hist or {}).get(name) or []
+        if not h or h[-1][3] < MIN_REF_N or (now.date() - datetime.fromisoformat(h[-1][0]).date()).days > 14:
+            continue
+        cur = h[-1][1]
+        old = [x for x in h[:-1] if 10 <= (datetime.fromisoformat(h[-1][0]) - datetime.fromisoformat(x[0])).days <= 24]
+        tr = ""
+        if old and old[0][1]:
+            ch = (cur - old[0][1]) / old[0][1]
+            tr = f" ↗️ +{ch * 100:.0f} %" if ch >= 0.05 else f" ↘️ {ch * 100:.0f} %" if ch <= -0.05 else " ➡️"
+        rows.append(f"• {html.escape(name)}: ab ~<b>{_num(cur)} €</b>{tr}")
+    if len(rows) < 3:
+        return None
+    return "\n".join(["📊 <b>Preis-Check der Woche</b>", "<i>So viel kosten gebrauchte Geräte gerade auf eBay.de (übliche Angebote, "
+                      "inkl. Versand), Trend zu vor ~2 Wochen:</i>", "", *rows, "",
+                      "Alles deutlich darunter landet hier im Kanal."])
+
+
+def tip_text(state: dict) -> str:
+    i = state.get("ch_tip_i", 0) % len(TIPS)
+    state["ch_tip_i"] = i + 1
+    t, body = TIPS[i]
+    return f"💡 <b>Kauf-Tipp: {html.escape(t)}</b>\n\n{html.escape(body)}"
+
+
+def scam_text(state: dict, now: datetime) -> str | None:
+    cut = (now - timedelta(days=7)).isoformat()
+    b = [x for x in state.get("ch_blocked") or [] if x["at"] >= cut and x.get("ref")]
+    if not b:
+        return None
+    x = min(b, key=lambda x: x["cost"] / x["ref"])
+    return "\n".join([f"🚨 <b>Betrugsmasche der Woche</b>", "",
+                      f"„{html.escape(x['title'])}“ für <b>{_num(x['cost'])} €</b> – üblich ab ~{_num(x['ref'])} €.",
+                      f"Warum unser Bot es aussortiert hat: <b>{html.escape(x['why'])}</b>.", "",
+                      f"Diese Woche hat der Bot <b>{len(b)}</b> verdächtige Angebote nicht gepostet.",
+                      "💡 Faustregel: zu billig + wenig Bewertungen + Kontakt außerhalb von eBay = Finger weg."])
+
+
+def extra_due(state: dict, now: datetime, hist: dict, send, poll=None) -> str | None:
+    """Не більше одного додаткового поста за виклик. → ключ опублікованого або None."""
+    loc = now.astimezone(_BERLIN)
+    d, wd, h = loc.date().isoformat(), loc.weekday(), loc.hour
+    done = state.setdefault("ch_extra", {})
+    plan = []
+    if wd == 0 and h >= 10:
+        plan.append(("prices", lambda: price_text(hist, now)))
+    if wd == 2 and h >= 18:
+        plan.append(("tip", lambda: tip_text(state)))
+    if wd == 4 and h >= 18:
+        plan.append(("scam", lambda: scam_text(state, now) or tip_text(state)))
+    if wd == 6 and h >= 12 and poll is not None:
+        plan.append(("poll", None))
+    if h >= 20:
+        plan.append(("recap", lambda: recap_text(state, now)))
+    for key, make in plan:
+        if done.get(key) == d:
+            continue
+        done[key] = d
+        if key == "poll":
+            return key if poll(*POLL) else None
+        text = make()
+        if text and send(text, None):
+            return key
+    return None
+
+
+def poller(chat: str):
+    def poll(question: str, options: list[str]) -> int | None:
+        return (tg("sendPoll", {"chat_id": chat, "question": question, "options": json.dumps(options, ensure_ascii=False),
+                                "is_anonymous": "true", "allows_multiple_answers": "true"}).get("result") or {}).get("message_id")
+    return poll

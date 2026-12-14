@@ -113,3 +113,48 @@ class GoneTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StatsAndContentTest(unittest.TestCase):
+    """14.12: статистика для звітів і «плюшки» каналу за розкладом."""
+
+    def test_subs_and_summary(self):
+        st = {"ch_subs": [["2026-12-13", 3]]}
+        self.assertEqual(dc.subs_due(st, NOW, lambda: 7), 7)
+        self.assertIsNone(dc.subs_due(st, NOW + timedelta(hours=1), lambda: 9))         # раз на добу
+        st["ch_posted"] = {"a": {"at": NOW.isoformat(), "gone": NOW.isoformat(), "gone_min": 12},
+                           "b": {"at": NOW.isoformat(), "gone": NOW.isoformat(), "gone_min": 40},
+                           "c": {"at": (NOW - timedelta(days=3)).isoformat()}}
+        s = dc.summary(st, NOW)
+        self.assertEqual((s["subs"], s["subs_d"], s["posts"], s["gone"], s["gone_med"]), (7, 4, 2, 2, 40))
+        self.assertEqual(dc.summary_line(s), "📣 Tech Snipe: підписників 7 (+4 за добу) · постів 2 · розібрали 2 (медіана 40 хв)")
+        self.assertIsNone(dc.summary({}, NOW))
+
+    def test_schedule(self):
+        hist = {n: [["2026-11-27", 100, 110, 20], ["2026-12-09", 120, 130, 20]] for n in dc.PRICE_MODELS}
+        sent, polls = [], []
+        send = lambda text, kb: (sent.append(text), len(sent))[1]   # noqa: E731
+        poll = lambda q, o: (polls.append(q), 1)[1]   # noqa: E731
+        st = {"ch_posted": {"a": {"at": "2026-12-14T09:00:00+00:00", "disc": 0.24, "gone_min": 12}}}
+        mon = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)                          # пн 11:00 Берлін
+        self.assertEqual(dc.extra_due(st, mon, hist, send, poll), "prices")
+        self.assertIn("RTX 4070: ab ~<b>120 €</b> ↗️ +20 %", sent[-1])
+        self.assertIsNone(dc.extra_due(st, mon, hist, send, poll))                          # раз на день
+        eve = datetime(2026, 12, 14, 19, 30, tzinfo=timezone.utc)                           # 20:30
+        self.assertEqual(dc.extra_due(st, eve, hist, send, poll), "recap")
+        self.assertIn("schnellste nach <b>12 Min</b>", sent[-1])
+        fri = datetime(2026, 12, 18, 17, 30, tzinfo=timezone.utc)
+        self.assertEqual(dc.extra_due(st, fri, hist, send, poll), "scam")                   # нічого не відсіяно → порада
+        self.assertTrue(sent[-1].startswith("💡 <b>Kauf-Tipp"))
+        dc.block(st, fri, "Sony PS5 Pro NEU OVP", 390, 1316, "neues Konto ohne Bewertungen")
+        st["ch_extra"]["scam"] = ""
+        dc.extra_due(st, fri, hist, send, poll)
+        self.assertIn("„Sony PS5 Pro NEU OVP“ für <b>390 €</b> – üblich ab ~1.316 €", sent[-1])
+        sun = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+        self.assertEqual(dc.extra_due(st, sun, hist, send, poll), "poll")
+        for t in sent:
+            self.assertNotRegex(t, "[А-Яа-яІіЇїЄє]")                                       # публічне — лише німецькою
+
+    def test_why_de(self):
+        self.assertEqual(dc.why_de(["в описі просить переказ / PayPal Freunde"]), "Zahlung außerhalb von eBay verlangt")
+        self.assertEqual(dc.why_de(["новий акаунт без відгуків і ціна нижче 75% ринку"]), "neues Konto ohne Bewertungen")
