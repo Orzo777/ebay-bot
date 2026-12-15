@@ -188,3 +188,14 @@ class QuotaAndDiscordTest(unittest.TestCase):
         mk = lambda h, **k: dict({"at": (NOW - timedelta(hours=h)).isoformat(), "text": "T", "url": "u"}, **k)   # noqa: E731
         st = {"ch_posted": {"old": mk(60), "a": mk(5), "b": mk(2), "gone": mk(1, gone="x"), "done": mk(1, d="1"), "failed": mk(1, d="")}}
         self.assertEqual([p["at"] for p in dc.backfill(st, NOW)], [st["ch_posted"]["a"]["at"], st["ch_posted"]["b"]["at"]])
+
+    def test_spoiler_escape_and_cleanup(self):
+        t = dc.post_text("PS5 Pro", lst(title="PLAYSTATION 5 PRO mit CONTROLLER || SEHR GUT ||"), 1316, 0.16)
+        e = dc.discord_payload(t, "deal", "u")["embeds"][0]
+        self.assertNotIn("||", e["title"])
+        self.assertIn("SEHR GUT", e["title"])
+        self.assertIn("**587 €**", e["description"])                                      # наше виділення лишилось
+        bad = dc.post_text("Xbox Series S", lst(title="Microsoft Xbox Series S , 1 TB , weiß mit 7 CoD Spiele & Kinekt"), 428, 0.43)
+        good = dc.post_text("Xbox Series S", lst(title="Microsoft Xbox Series S 512GB"), 428, 0.28)
+        st = {"ch_posted": {"x": {"text": bad}, "y": {"text": good}, "z": {"text": dc.gone_text({"at": NOW.isoformat(), "text": good}, NOW)}}}
+        self.assertEqual(dc.outdated(st), ["x"])

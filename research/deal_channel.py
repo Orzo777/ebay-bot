@@ -55,7 +55,8 @@ _GPU_X = r"defekt|laptop|notebook|\bpc\b|rechner|komplett|system|kühler|backpla
 _CPU_X = r"\bpc\b|rechner|bundle|mainboard|\bset\b|\bkit\b|aufrüst|kühler only"
 RULES = {
     "PS5 Pro": (r"(?:ps5|playstation\s*5)\s*pro\b", r"\bps4\b|nur\s*controller|controller\s*only|dualsense\s*edge"),
-    "Xbox Series S": (r"\bseries\s*s\b", r"series\s*x(?!\s*[|/]\s*s)|controller\s*only|nur\s*controller"),
+    # Kinect до Series S не підключається — це Xbox One S (15.12: «Xbox Series S, 1 TB … & Kinekt» −43%)
+    "Xbox Series S": (r"\bseries\s*s\b", r"series\s*x(?!\s*[|/]\s*s)|controller\s*only|nur\s*controller|\bkine[ck]t|\bone\s*s\b"),
     "Switch OLED": (r"\bswitch\b.*\boled\b|\boled[- ]?modell", r"switch\s*2|\blite\b|nur\s*(?:dock|joy)|non[- ]?oled|1st\s*gen|\bv[12]\b"),
     "Steam Deck OLED": (r"steam\s*deck.*\boled\b", r"\bdock\b only|nur\s*dock"),
     "Steam Deck LCD": (r"steam\s*deck", r"\boled\b|nur\s*dock|\bdock\b only"),
@@ -384,7 +385,8 @@ COLORS = {"deal": 0x22C55E, "gone": 0x6B7280, "info": 0x3B82F6}
 
 def to_md(text: str) -> str:
     """Наш HTML для Telegram → розмітка Discord."""
-    t = re.sub(r"</?b>", "**", text)
+    t = re.sub(r"([\\*_~`|])", r"\\\1", text)   # «|| SEHR GUT ||» у назві Discord ховав як спойлер (15.12)
+    t = re.sub(r"</?b>", "**", t)
     t = re.sub(r"</?i>", "*", t)
     return html.unescape(re.sub(r"<[^>]+>", "", t))
 
@@ -393,7 +395,7 @@ def discord_payload(text: str, kind: str, url: str | None = None, img: str | Non
     # у Discord угоди — в окремому каналі, а не «тут» (15.12)
     lines = to_md(text).replace("landet hier im Kanal", "landet in #deals-de").split("\n")
     if kind == "deal":   # перший рядок — назва лота: робимо її заголовком-посиланням
-        title, body = lines[0].replace("**", "").strip(), "\n".join(lines[1:])
+        title, body = lines[0].replace("**", "").strip().replace("\\|\\|", "|"), "\n".join(lines[1:])
     else:
         title, body = "", "\n".join(lines)
     emb = {"description": body[:4000], "color": COLORS.get(kind, COLORS["info"])}
@@ -405,6 +407,25 @@ def discord_payload(text: str, kind: str, url: str | None = None, img: str | Non
     if img:
         emb["image"] = {"url": img}
     return {"username": "Tech Snipe", "avatar_url": AVATAR, "embeds": [emb]}
+
+
+def outdated(state: dict) -> list[str]:
+    """Опубліковані угоди, назва яких більше не проходить поточні правила моделі (правила стали суворішими) — прибрати."""
+    out = []
+    for iid, p in (state.get("ch_posted") or {}).items():
+        m = re.search(r"📉 (.+?) gebraucht sonst", p.get("text") or "")
+        t = re.search(r"🔥 <b>(.+?)</b>", p.get("text") or "")
+        if m and t and html.unescape(m.group(1)) in RULES and not title_ok(html.unescape(m.group(1)), html.unescape(t.group(1))):
+            out.append(iid)
+    return out
+
+
+def discord_delete(hook: str, mid: str):
+    import requests
+    try:
+        requests.delete(f"{hook}/messages/{mid}", timeout=15)
+    except Exception as e:
+        print(f"   [discord] {e.__class__.__name__}")
 
 
 def backfill(state: dict, now: datetime, limit: int = 5) -> list[dict]:

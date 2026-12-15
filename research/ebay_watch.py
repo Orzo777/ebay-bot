@@ -834,6 +834,12 @@ def channel_round(client, state: dict, now: datetime, chat: str):
     send = deal_channel.sender(chat)
     deal_channel.intro_due(state, send, deal_channel.pinner(chat))
     deal_channel.subs_due(state, now, deal_channel.member_counter(chat))   # 14.12: раз на добу — для звітів
+    for iid in deal_channel.outdated(state):   # 15.12: самоочищення — помилкові пости за новими правилами
+        p = state["ch_posted"].pop(iid)
+        deal_channel.tg("deleteMessage", {"chat_id": chat, "message_id": p["m"]})
+        if hook_de and p.get("d"):
+            deal_channel.discord_delete(hook_de, p["d"])
+        print(f"   [канал] прибрано помилковий пост {iid}")
     allowed = channel_allowed(client, state, now)
     if allowed and due(state, "ch_scan_at", deal_channel.SCAN_EVERY, now):
         channel_scan(client, state, now)
