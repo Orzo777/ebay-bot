@@ -378,6 +378,7 @@ def avail_fetcher(client, item_url: str, calls: dict):
 # ------------------------------------------------------------------------------------------------ Discord (15.12)
 # Дзеркало каналу на Discord-сервері: вебхуки (адреси — у секретах GitHub, у лог не потрапляють). Угоди й «✅ weg» —
 # у канал країни (DISCORD_WEBHOOK_DE), ціни / поради / шахрайство — у спільний (DISCORD_WEBHOOK_INFO).
+AVATAR = "https://raw.githubusercontent.com/Orzo777/ebay-bot/main/docs/channel/avatar.jpg"
 COLORS = {"deal": 0x22C55E, "gone": 0x6B7280, "info": 0x3B82F6}
 
 
@@ -389,7 +390,8 @@ def to_md(text: str) -> str:
 
 
 def discord_payload(text: str, kind: str, url: str | None = None, img: str | None = None) -> dict:
-    lines = to_md(text).split("\n")
+    # у Discord угоди — в окремому каналі, а не «тут» (15.12)
+    lines = to_md(text).replace("landet hier im Kanal", "landet in #deals-de").split("\n")
     if kind == "deal":   # перший рядок — назва лота: робимо її заголовком-посиланням
         title, body = lines[0].replace("**", "").strip(), "\n".join(lines[1:])
     else:
@@ -402,7 +404,7 @@ def discord_payload(text: str, kind: str, url: str | None = None, img: str | Non
         emb["description"] += f"\n\n🔗 **[Zum Angebot auf eBay]({url})**"
     if img:
         emb["image"] = {"url": img}
-    return {"username": "Tech Snipe", "embeds": [emb]}
+    return {"username": "Tech Snipe", "avatar_url": AVATAR, "embeds": [emb]}
 
 
 def backfill(state: dict, now: datetime, limit: int = 5) -> list[dict]:
