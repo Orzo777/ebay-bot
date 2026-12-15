@@ -82,23 +82,24 @@ class QueueTest(unittest.TestCase):
 
 
 class GoneTest(unittest.TestCase):
-    def test_marks_gone_once(self):
+    def test_marks_gone_once_and_rarely(self):
         st = {"ch_posted": {"a": {"m": 5, "at": NOW.isoformat(), "text": "POST", "created": "2026-12-14T11:50:00.000Z"},
                             "b": {"m": 6, "at": NOW.isoformat(), "text": "POST2"}}}
-        edits = []
-        n = dc.update_gone(st, NOW + timedelta(minutes=27), lambda ids: {"b": True}, lambda m, t: edits.append((m, t)))
-        self.assertEqual(n, 1)
+        edits, asked = [], []
+        fetch = lambda i: (asked.append(i), i == "b")[1]   # noqa: E731
+        edit = lambda p, t: edits.append((p["m"], t))   # noqa: E731
+        self.assertEqual(dc.update_gone(st, NOW + timedelta(minutes=27), fetch, edit), 1)
         self.assertEqual(edits[0][0], 5)
         self.assertTrue(edits[0][1].startswith("✅ <b>Weg nach ~37 Min</b>"))
         self.assertTrue(edits[0][1].endswith("POST"))
-        self.assertEqual(dc.update_gone(st, NOW + timedelta(minutes=40), lambda ids: {"b": True}, lambda m, t: edits.append(m)), 0)
+        self.assertEqual(dc.update_gone(st, NOW + timedelta(minutes=40), fetch, edit), 0)
+        self.assertEqual(asked, ["a", "b"])                                             # «b» — наступна перевірка через 30 хв, не щокола
+        dc.update_gone(st, NOW + timedelta(minutes=58), fetch, edit)
+        self.assertEqual(asked, ["a", "b", "b"])
 
-    def test_api_error_does_not_mark(self):
+    def test_unknown_is_not_gone(self):
         st = {"ch_posted": {"a": {"m": 5, "at": NOW.isoformat(), "text": "P"}}}
-
-        def boom(ids):
-            raise RuntimeError("x")
-        self.assertEqual(dc.update_gone(st, NOW, boom, lambda m, t: None), 0)
+        self.assertEqual(dc.update_gone(st, NOW, lambda i: None, lambda p, t: None), 0)
         self.assertNotIn("gone", st["ch_posted"]["a"])
 
     def test_intro_once_and_pinned(self):
@@ -158,3 +159,27 @@ class StatsAndContentTest(unittest.TestCase):
     def test_why_de(self):
         self.assertEqual(dc.why_de(["в описі просить переказ / PayPal Freunde"]), "Zahlung außerhalb von eBay verlangt")
         self.assertEqual(dc.why_de(["новий акаунт без відгуків і ціна нижче 75% ринку"]), "neues Konto ohne Bewertungen")
+
+
+class QuotaAndDiscordTest(unittest.TestCase):
+    """15.12: ліміт eBay спільний — канал не забирає запити в основного бота; дзеркало в Discord."""
+
+    def test_quota_guard(self):
+        reset = "2026-12-15T08:00:00.000Z"
+        self.assertTrue(dc.quota_ok(3730, reset, NOW))                                   # 20 год до скидання — треба 2 100
+        self.assertFalse(dc.quota_ok(2000, reset, NOW))
+        self.assertTrue(dc.quota_ok(600, reset, datetime(2026, 12, 15, 6, 0, tzinfo=timezone.utc)))
+        self.assertFalse(dc.quota_ok(None, None, NOW))                                   # не знаємо — не шукаємо
+
+    def test_discord_payload(self):
+        t = dc.post_text("RTX 4070", lst(), 745, 0.212)
+        e = dc.discord_payload(t, "deal", "https://www.ebay.de/itm/1", "https://i.ebayimg.com/x.jpg")["embeds"][0]
+        self.assertEqual((e["title"], e["url"]), ("🔥 MSI GeForce RTX 4070 Ventus 2X 12GB", "https://www.ebay.de/itm/1"))
+        self.assertIn("**587 €** inkl. Versand", e["description"])
+        self.assertIn("[Zum Angebot auf eBay](https://www.ebay.de/itm/1)", e["description"])
+        self.assertNotIn("<b>", e["description"])
+
+    def test_switch_non_oled(self):
+        sw_e = next(e for e in sw.WATCH if e[0] == "Switch OLED")
+        self.assertFalse(dc.title_ok("Switch OLED", "Nintendo Switch 1st Gen - Non-OLED - Gebraucht"))
+        self.assertTrue(dc.title_ok(sw_e[0], "Nintendo Switch OLED-Modell HEG-001 64GB"))

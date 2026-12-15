@@ -31,7 +31,7 @@ MIN_REF_N = 10                 # p25 з меншої кількості огол
 PER_DAY, GAP_MIN = 8, 25
 QUEUE_TTL = timedelta(hours=2)  # кандидат у черзі довше — уже не свіжий
 TRACK = timedelta(hours=48)     # скільки стежимо, чи лот зник
-CHECK_EVERY = 600               # с, перевірка «зник?» (bulk getItems — окрема квота 5 000)
+CHECK_EVERY = 300               # с, як часто дивимось, кого час перевірити на «зник?» (сам лот — next_check)
 SCAN_EVERY = 120                # с, одна модель за раз
 FRESH = timedelta(hours=6)
 
@@ -56,7 +56,7 @@ _CPU_X = r"\bpc\b|rechner|bundle|mainboard|\bset\b|\bkit\b|aufrüst|kühler only
 RULES = {
     "PS5 Pro": (r"(?:ps5|playstation\s*5)\s*pro\b", r"\bps4\b|nur\s*controller|controller\s*only|dualsense\s*edge"),
     "Xbox Series S": (r"\bseries\s*s\b", r"series\s*x(?!\s*[|/]\s*s)|controller\s*only|nur\s*controller"),
-    "Switch OLED": (r"\bswitch\b.*\boled\b|\boled[- ]?modell", r"switch\s*2|\blite\b|nur\s*(?:dock|joy)"),
+    "Switch OLED": (r"\bswitch\b.*\boled\b|\boled[- ]?modell", r"switch\s*2|\blite\b|nur\s*(?:dock|joy)|non[- ]?oled|1st\s*gen|\bv[12]\b"),
     "Steam Deck OLED": (r"steam\s*deck.*\boled\b", r"\bdock\b only|nur\s*dock"),
     "Steam Deck LCD": (r"steam\s*deck", r"\boled\b|nur\s*dock|\bdock\b only"),
     "ROG Ally": (r"\brog\s*ally\b", r"ally\s*x\b"),
@@ -162,7 +162,8 @@ def enqueue(state: dict, lst: dict, name: str, ref: float, disc: float, now: dat
     if lst["id"] in q or lst["id"] in state.get("ch_posted", {}):
         return
     q[lst["id"]] = {"at": now.isoformat(), "disc": disc, "url": lst.get("url"), "created": lst.get("created"),
-                    "text": post_text(name, lst, ref, disc), "lst": {k: v for k, v in lst.items() if k != "images"}, "quick": ref}
+                    "text": post_text(name, lst, ref, disc), "lst": {k: v for k, v in lst.items() if k != "images"}, "quick": ref,
+                    "img": (lst.get("images") or [None])[0]}
 
 
 def _today_posts(state: dict, now: datetime) -> int:
@@ -186,7 +187,7 @@ def publish_due(state: dict, now: datetime, send, check=None) -> str | None:
         if not mid:
             return None
         state.setdefault("ch_posted", {})[iid] = {"m": mid, "at": now.isoformat(), "text": e["text"], "url": e["url"],
-                                                  "created": e.get("created"), "disc": e.get("disc")}
+                                                  "created": e.get("created"), "disc": e.get("disc"), "img": e.get("img")}
         state["ch_last"] = now.isoformat()
         return iid
     return None
@@ -207,27 +208,27 @@ def gone_text(p: dict, now: datetime) -> str:
     return f"✅ <b>Weg nach ~{span}</b> – verkauft oder vom Verkäufer beendet.\n\n" + p["text"]
 
 
-def update_gone(state: dict, now: datetime, fetch_avail, edit) -> int:
-    """fetch_avail([item_id…]) → {item_id: True (ще є) / False}; лоти, яких немає у відповіді, — зникли.
-    edit(message_id, text) — дописати «✅ weg». → скільки постів позначено."""
+def next_check(p: dict, now: datetime) -> str:
+    """Наступна перевірка «зник?»: перші 6 год — раз на 30 хв, далі — раз на 3 год (кожна = 1 запит із спільного ліміту)."""
+    young = now - datetime.fromisoformat(p["at"]) < timedelta(hours=6)
+    return (now + (timedelta(minutes=30) if young else timedelta(hours=3))).isoformat()
+
+
+def update_gone(state: dict, now: datetime, fetch_one, edit) -> int:
+    """fetch_one(item_id) → True (ще продається) / False (зник) / None (не знаємо — спробуємо пізніше).
+    edit(p, text) — дописати «✅ weg» у пост (Telegram і Discord). → скільки постів позначено."""
     posted = state.get("ch_posted", {})
-    live = [k for k, p in posted.items() if not p.get("gone") and now - datetime.fromisoformat(p["at"]) < TRACK]
     n = 0
-    for i in range(0, len(live), 20):
-        chunk = live[i:i + 20]
-        try:
-            avail = fetch_avail(chunk)
-        except Exception as e:
-            print(f"   [канал] перевірка «зник?»: {e.__class__.__name__}")
-            return n
-        for iid in chunk:
-            if avail.get(iid, False):
-                continue
-            p = posted[iid]
-            edit(p["m"], gone_text(p, now))
-            p["gone"] = now.isoformat()
-            p["gone_min"] = gone_minutes(p, now)
-            n += 1
+    for iid, p in list(posted.items()):
+        if p.get("gone") or now - datetime.fromisoformat(p["at"]) >= TRACK or p.get("nc", "") > now.isoformat():
+            continue
+        p["nc"] = next_check(p, now)
+        if fetch_one(iid) is not False:
+            continue
+        edit(p, gone_text(p, now))
+        p["gone"] = now.isoformat()
+        p["gone_min"] = gone_minutes(p, now)
+        n += 1
     cut = now - timedelta(days=7)
     for k in [k for k, p in posted.items() if datetime.fromisoformat(p["at"]) < cut]:
         del posted[k]
@@ -355,18 +356,103 @@ def pinner(chat: str):
 
 
 def avail_fetcher(client, item_url: str, calls: dict):
-    """bulk getItems (до 20 за раз; окрема денна квота buy.browse.item.bulk) → {id: ще продається?}."""
-    from main import _request_with_backoff
+    """Один лот — один getItem (масовий getItems eBay нам не дозволяє: 403, 15.12)."""
+    import requests
 
-    def fetch(ids: list[str]) -> dict:
-        calls["bulk"] = calls.get("bulk", 0) + 1
-        d = _request_with_backoff("GET", item_url, headers=client._headers(), params={"item_ids": ",".join(ids)})
-        out = {}
-        for it in d.get("items") or []:
-            av = (it.get("estimatedAvailabilities") or [{}])[0]
-            out[it.get("itemId")] = av.get("estimatedAvailabilityStatus", "IN_STOCK") != "OUT_OF_STOCK"
-        return out
+    def fetch(iid: str) -> bool | None:
+        calls["n"] = calls.get("n", 0) + 1
+        try:
+            r = requests.get(item_url + iid, headers=client._headers(), timeout=20)
+            if r.status_code == 404:
+                return False
+            if r.status_code != 200:
+                return None
+            av = (r.json().get("estimatedAvailabilities") or [{}])[0]
+            return av.get("estimatedAvailabilityStatus", "IN_STOCK") != "OUT_OF_STOCK"
+        except Exception as e:
+            print(f"   [канал] перевірка «зник?»: {e.__class__.__name__}")
+            return None
     return fetch
+
+
+# ------------------------------------------------------------------------------------------------ Discord (15.12)
+# Дзеркало каналу на Discord-сервері: вебхуки (адреси — у секретах GitHub, у лог не потрапляють). Угоди й «✅ weg» —
+# у канал країни (DISCORD_WEBHOOK_DE), ціни / поради / шахрайство — у спільний (DISCORD_WEBHOOK_INFO).
+COLORS = {"deal": 0x22C55E, "gone": 0x6B7280, "info": 0x3B82F6}
+
+
+def to_md(text: str) -> str:
+    """Наш HTML для Telegram → розмітка Discord."""
+    t = re.sub(r"</?b>", "**", text)
+    t = re.sub(r"</?i>", "*", t)
+    return html.unescape(re.sub(r"<[^>]+>", "", t))
+
+
+def discord_payload(text: str, kind: str, url: str | None = None, img: str | None = None) -> dict:
+    lines = to_md(text).split("\n")
+    if kind == "deal":   # перший рядок — назва лота: робимо її заголовком-посиланням
+        title, body = lines[0].replace("**", "").strip(), "\n".join(lines[1:])
+    else:
+        title, body = "", "\n".join(lines)
+    emb = {"description": body[:4000], "color": COLORS.get(kind, COLORS["info"])}
+    if title:
+        emb["title"] = title[:250]
+    if url:
+        emb["url"] = url
+        emb["description"] += f"\n\n🔗 **[Zum Angebot auf eBay]({url})**"
+    if img:
+        emb["image"] = {"url": img}
+    return {"username": "Tech Snipe", "embeds": [emb]}
+
+
+def discord_send(hook: str, payload: dict) -> str | None:
+    import requests
+    try:
+        r = requests.post(hook, params={"wait": "true"}, json=payload, timeout=15)
+        if r.status_code in (200, 204):
+            return (r.json() or {}).get("id") if r.content else None
+        print(f"   [discord] {r.status_code}")
+    except Exception as e:
+        print(f"   [discord] {e.__class__.__name__}")
+    return None
+
+
+def discord_edit(hook: str, mid: str, payload: dict):
+    import requests
+    try:
+        r = requests.patch(f"{hook}/messages/{mid}", json={"embeds": payload["embeds"]}, timeout=15)
+        if r.status_code != 200:
+            print(f"   [discord] правка: {r.status_code}")
+    except Exception as e:
+        print(f"   [discord] {e.__class__.__name__}")
+
+
+# ------------------------------------------------------------------------------------------------ спільний ліміт eBay (15.12)
+def quota_ok(remaining: int | None, reset_iso: str | None, now: datetime) -> bool:
+    """Канали шукають лише тоді, коли до скидання ліміту (8:00 UTC) основному боту вистачить: ~90 запитів/год + 300 запас.
+    Не знаємо залишку — не шукаємо (основний бот важливіший)."""
+    if remaining is None or not reset_iso:
+        return False
+    hours = max(0.0, (datetime.fromisoformat(reset_iso.replace("Z", "+00:00")) - now).total_seconds() / 3600)
+    return remaining > 300 + 90 * hours
+
+
+def fetch_quota(client) -> tuple[int | None, str | None]:
+    """Скільки запитів buy.browse лишилось (Developer Analytics — цей запит у ліміт не входить)."""
+    import requests
+    h = dict(client._headers())
+    h.pop("X-EBAY-C-MARKETPLACE-ID", None)
+    try:
+        r = requests.get("https://api.ebay.com/developer/analytics/v1_beta/rate_limit/", params={"api_name": "browse"},
+                         headers=h, timeout=20)
+        for a in r.json().get("rateLimits") or []:
+            for res in a.get("resources") or []:
+                if res.get("name") == "buy.browse" and res.get("rates"):
+                    q = res["rates"][0]
+                    return int(q.get("remaining")), q.get("reset")
+    except Exception as e:
+        print(f"   [канал] ліміт eBay: {e.__class__.__name__}")
+    return None, None
 
 
 # ------------------------------------------------------------------------------------------------ контент каналу (14.12)
@@ -491,8 +577,8 @@ def scam_text(state: dict, now: datetime) -> str | None:
                       "💡 Faustregel: zu billig + wenig Bewertungen + Kontakt außerhalb von eBay = Finger weg."])
 
 
-def extra_due(state: dict, now: datetime, hist: dict, send, poll=None) -> str | None:
-    """Не більше одного додаткового поста за виклик. → ключ опублікованого або None."""
+def extra_due(state: dict, now: datetime, hist: dict, send, poll=None, mirror=None) -> str | None:
+    """Не більше одного додаткового поста за виклик. mirror(key, text) — копія в Discord. → ключ опублікованого або None."""
     loc = now.astimezone(_BERLIN)
     d, wd, h = loc.date().isoformat(), loc.weekday(), loc.hour
     done = state.setdefault("ch_extra", {})
@@ -515,6 +601,8 @@ def extra_due(state: dict, now: datetime, hist: dict, send, poll=None) -> str | 
             return key if poll(*POLL) else None
         text = make()
         if text and send(text, None):
+            if mirror:
+                mirror(key, text)
             return key
     return None
 

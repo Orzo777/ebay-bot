@@ -768,6 +768,7 @@ def channel_check(client, iid: str, e: dict, state: dict | None = None) -> bool:
     why = (["дефект"] if broken_reason(desc) else []) or risk_of(dict(lst, id=iid), desc, e.get("quick", 0))["hard"] \
         or feedback_risk(seller_feedback(lst.get("seller")))["hard"]
     if why:   # 14.12: відсіяне — матеріал для «Betrugsmasche der Woche»
+        print(f"   [канал] не публікую «{str(lst.get('title'))[:50]}»: {'; '.join(map(str, why))[:120]}")
         if state is not None:
             deal_channel.block(state, datetime.now(timezone.utc), lst.get("title"), cost, e.get("quick", 0), deal_channel.why_de(why))
         return False
@@ -815,25 +816,53 @@ def channel_scan(client, state: dict, now: datetime):
     state["ch_seen"] = {k: v for k, v in seen.items() if v >= cut}
 
 
+def channel_allowed(client, state: dict, now: datetime) -> bool:
+    """15.12: ліміт 5 000/добу спільний — канали шукають лише тоді, коли основному боту до скидання вистачить."""
+    if due(state, "ch_quota_at", 600, now):
+        rem, reset = deal_channel.fetch_quota(client)
+        if rem is not None:
+            state["ch_quota"] = [rem, reset]
+    rem, reset = (state.get("ch_quota") or [None, None])[:2]
+    ok = deal_channel.quota_ok(rem, reset, now)
+    if not ok and due(state, "ch_quota_log", 3600, now):
+        print(f"   [канал] пауза: ліміт eBay ({rem} до {reset}) — основний бот важливіший")
+    return ok
+
+
 def channel_round(client, state: dict, now: datetime, chat: str):
+    hook_de, hook_info = os.getenv("DISCORD_WEBHOOK_DE", ""), os.getenv("DISCORD_WEBHOOK_INFO", "")
     send = deal_channel.sender(chat)
     deal_channel.intro_due(state, send, deal_channel.pinner(chat))
     deal_channel.subs_due(state, now, deal_channel.member_counter(chat))   # 14.12: раз на добу — для звітів
-    if due(state, "ch_scan_at", deal_channel.SCAN_EVERY, now):
+    allowed = channel_allowed(client, state, now)
+    if allowed and due(state, "ch_scan_at", deal_channel.SCAN_EVERY, now):
         channel_scan(client, state, now)
-    iid = deal_channel.publish_due(state, now, send, lambda i, e: channel_check(client, i, e, state))
+    iid = deal_channel.publish_due(state, now, send, lambda i, e: channel_check(client, i, e, state)) if allowed else None
+    if iid:
+        print(f"   [канал] опубліковано {iid}")
+        p = state["ch_posted"][iid]
+        if hook_de:
+            p["d"] = deal_channel.discord_send(hook_de, deal_channel.discord_payload(p["text"], "deal", p["url"], p.get("img")))
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ram_prices.json"), encoding="utf-8") as fh:
             hist = (json.load(fh).get("shortage") or {}).get("hist") or {}
     except (OSError, ValueError):
         hist = {}
-    ex = deal_channel.extra_due(state, now, hist, send, deal_channel.poller(chat))
+
+    def mirror(key: str, text: str):   # підсумок дня — до угод, решта — у спільний канал
+        hook = hook_de if key == "recap" else (hook_info or hook_de)
+        if hook:
+            deal_channel.discord_send(hook, deal_channel.discord_payload(text, "info"))
+    ex = deal_channel.extra_due(state, now, hist, send, deal_channel.poller(chat), mirror)
     if ex:
         print(f"   [канал] додатковий пост: {ex}")
-    if iid:
-        print(f"   [канал] опубліковано {iid}")
-    if due(state, "ch_gone_at", deal_channel.CHECK_EVERY, now):
-        n = deal_channel.update_gone(state, now, deal_channel.avail_fetcher(client, ITEM_URL, CALLS), deal_channel.editor(chat))
+
+    def edit(p: dict, text: str):
+        deal_channel.editor(chat)(p["m"], text)
+        if hook_de and p.get("d"):
+            deal_channel.discord_edit(hook_de, p["d"], deal_channel.discord_payload(text, "gone", p["url"]))
+    if allowed and due(state, "ch_gone_at", deal_channel.CHECK_EVERY, now):
+        n = deal_channel.update_gone(state, now, deal_channel.avail_fetcher(client, ITEM_URL, CALLS), edit)
         if n:
             print(f"   [канал] позначено «weg»: {n}")
 
