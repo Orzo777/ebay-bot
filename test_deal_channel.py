@@ -183,3 +183,8 @@ class QuotaAndDiscordTest(unittest.TestCase):
         sw_e = next(e for e in sw.WATCH if e[0] == "Switch OLED")
         self.assertFalse(dc.title_ok("Switch OLED", "Nintendo Switch 1st Gen - Non-OLED - Gebraucht"))
         self.assertTrue(dc.title_ok(sw_e[0], "Nintendo Switch OLED-Modell HEG-001 64GB"))
+
+    def test_backfill_live_only_once(self):
+        mk = lambda h, **k: dict({"at": (NOW - timedelta(hours=h)).isoformat(), "text": "T", "url": "u"}, **k)   # noqa: E731
+        st = {"ch_posted": {"old": mk(60), "a": mk(5), "b": mk(2), "gone": mk(1, gone="x"), "done": mk(1, d="1"), "failed": mk(1, d="")}}
+        self.assertEqual([p["at"] for p in dc.backfill(st, NOW)], [st["ch_posted"]["a"]["at"], st["ch_posted"]["b"]["at"]])

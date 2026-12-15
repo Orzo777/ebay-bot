@@ -849,6 +849,14 @@ def channel_round(client, state: dict, now: datetime, chat: str):
     except (OSError, ValueError):
         hist = {}
 
+    if hook_de:   # 15.12: щойно підключений Discord — не порожній: угоди з Telegram, що ще продаються
+        for p in deal_channel.backfill(state, now):
+            p["d"] = deal_channel.discord_send(hook_de, deal_channel.discord_payload(p["text"], "deal", p["url"], p.get("img"))) or ""
+    if hook_info and not state.get("ch_info_init"):
+        text = deal_channel.price_text(hist, now)
+        if text and deal_channel.discord_send(hook_info, deal_channel.discord_payload(text, "info")):
+            state["ch_info_init"] = now.isoformat()
+
     def mirror(key: str, text: str):   # підсумок дня — до угод, решта — у спільний канал
         hook = hook_de if key == "recap" else (hook_info or hook_de)
         if hook:

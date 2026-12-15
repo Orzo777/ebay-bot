@@ -405,6 +405,13 @@ def discord_payload(text: str, kind: str, url: str | None = None, img: str | Non
     return {"username": "Tech Snipe", "embeds": [emb]}
 
 
+def backfill(state: dict, now: datetime, limit: int = 5) -> list[dict]:
+    """Угоди, які вже є в Telegram, ще продаються і яких немає в Discord («d» ще не пробували), — найстаріші першими."""
+    live = [p for p in (state.get("ch_posted") or {}).values()
+            if "d" not in p and not p.get("gone") and p.get("url") and now - datetime.fromisoformat(p["at"]) < TRACK]
+    return sorted(live, key=lambda p: p["at"])[:limit]
+
+
 def discord_send(hook: str, payload: dict) -> str | None:
     import requests
     try:
