@@ -32,6 +32,7 @@ PER_DAY, GAP_MIN = 8, 25
 QUEUE_TTL = timedelta(hours=2)  # кандидат у черзі довше — уже не свіжий
 TRACK = timedelta(hours=48)     # скільки стежимо, чи лот зник
 CHECK_EVERY = 300               # с, як часто дивимось, кого час перевірити на «зник?» (сам лот — next_check)
+CHECK_V = 2                     # версія повної перевірки; живі пости зі старою — перевіряємо знову
 SCAN_EVERY = 120                # с, одна модель за раз
 FRESH = timedelta(hours=6)
 
@@ -162,7 +163,7 @@ def enqueue(state: dict, lst: dict, name: str, ref: float, disc: float, now: dat
     q = state.setdefault("ch_queue", {})
     if lst["id"] in q or lst["id"] in state.get("ch_posted", {}):
         return
-    q[lst["id"]] = {"at": now.isoformat(), "disc": disc, "url": lst.get("url"), "created": lst.get("created"),
+    q[lst["id"]] = {"name": name, "at": now.isoformat(), "disc": disc, "url": lst.get("url"), "created": lst.get("created"),
                     "text": post_text(name, lst, ref, disc), "lst": {k: v for k, v in lst.items() if k != "images"}, "quick": ref,
                     "img": (lst.get("images") or [None])[0]}
 
@@ -182,13 +183,18 @@ def publish_due(state: dict, now: datetime, send, check=None) -> str | None:
         return None
     for iid in sorted(q, key=lambda k: -q[k]["disc"]):
         e = q.pop(iid)
-        if check is not None and not check(iid, e):
+        ok = check(iid, e) if check is not None else True
+        if ok is None:   # ШІ чи eBay не відповіли — спробуємо пізніше, поки не застаріло
+            q[iid] = e
+            continue
+        if not ok:
             continue
         mid = send(e["text"], keyboard(e["url"]))
         if not mid:
             return None
         state.setdefault("ch_posted", {})[iid] = {"m": mid, "at": now.isoformat(), "text": e["text"], "url": e["url"],
-                                                  "created": e.get("created"), "disc": e.get("disc"), "img": e.get("img")}
+                                                  "created": e.get("created"), "disc": e.get("disc"), "img": e.get("img"),
+                                                  "v": CHECK_V}
         state["ch_last"] = now.isoformat()
         return iid
     return None
@@ -376,6 +382,79 @@ def avail_fetcher(client, item_url: str, calls: dict):
     return fetch
 
 
+# ------------------------------------------------------------------------------------------------ повна перевірка (15.12)
+# Користувач: «логіку як у нас з оперативками, повністю, без виключення». Для RAM картка йде лише після назви, опису,
+# характеристик, продавця і фото через ШІ. Тут — так само: будь-яке «ні» або «не впевнений» — пост не виходить;
+# ШІ не відповів — лот лишається в черзі й пробуємо ще (без перевірки не публікуємо).
+def models_in(text: str) -> dict[str, set]:
+    """Усі моделі, згадані в тексті, за родинами: «Microsoft Xbox One S» → {"xbox": {"one s"}}, «RTX 4060 Ti» → {"gpu": …}."""
+    t = re.sub(r"\s+", " ", str(text or "").lower())
+    out: dict[str, set] = {}
+    for br, num, suf in re.findall(r"\b(rtx|gtx|rx)\s*(\d{4})\s*(ti super|ti|super|xtx|xt|gre)?\b", t):
+        out.setdefault("gpu", set()).add(f"{br}{num}{suf}".replace(" ", ""))
+    for x in re.findall(r"xbox (one x|one s|one|series x ?[|/] ?s|series s|series x|360)", t):
+        for y in (["series x", "series s"] if re.search(r"[|/]", x) else [x]):
+            out.setdefault("xbox", set()).add(y)
+    for n in re.findall(r"\b(?:ps ?|playstation ?)(\d)\b", t):
+        out.setdefault("ps", set()).add(n)
+    for n in re.findall(r"\b(\d{4}x3d)\b", t):
+        out.setdefault("x3d", set()).add(n)
+    for n in re.findall(r"\bm([1-5])\b", t):
+        out.setdefault("apple", set()).add(n)
+    return out
+
+
+_ASPECT_KEYS = re.compile(r"modell|plattform|chipsatz|gpu|prozessor|produktlinie|serie|grafik", re.I)
+
+
+def aspect_conflict(name: str, aspects: dict) -> str | None:
+    """Характеристики eBay називають іншу модель, ніж ми шукаємо (Xbox One S, RTX 4060 Ti замість 4060) → причина."""
+    want = models_in(name)
+    for k, v in (aspects or {}).items():
+        if not _ASPECT_KEYS.search(k):
+            continue
+        got = models_in(v)
+        for fam, w in want.items():
+            if fam in got and not (w & got[fam]):
+                return f"характеристики: {k} = {str(v)[:60]}"
+    return None
+
+
+def ai_prompt(name: str, title: str, desc: str, aspects: dict) -> str:
+    asp = "; ".join(f"{k}: {v}" for k, v in list((aspects or {}).items())[:25])
+    return f"""You check one used-tech listing before it is posted in a public deals channel. Be strict: a wrong post is worse than no post.
+Expected product: {name}
+Listing title: {title}
+Item specifics: {asp[:1500]}
+Description (German): {re.sub(r"<[^>]+>", " ", desc or "")[:2500]}
+
+Look at the photos AND the text. Reply with JSON only:
+{{"product_seen": "<exact model you see, with generation and variant>",
+ "is_expected_product": "yes" | "no" | "unsure",
+ "complete_and_working": "yes" | "no" | "unsure",
+ "only_accessory_box_or_part": true | false,
+ "reserved_sold_or_exchange": true | false,
+ "price_is_for_something_else": true | false,
+ "problem_de": "<one short German sentence, or empty>"}}
+"is_expected_product" is "no" for another generation or variant (Xbox One S is not Series S, PS5 is not PS5 Pro,
+RTX 4060 Ti is not RTX 4060, Switch is not Switch OLED, M2 is not M1) or for an accessory of it.
+"price_is_for_something_else": price per piece, deposit, rent, starting price, or only part of what the title names."""
+
+
+def ai_verdict(js: dict | None) -> str | None:
+    """→ причина відмови або None, якщо все гаразд. (js=None — ШІ не відповів, це вирішує той, хто викликає.)"""
+    js = js or {}
+    if str(js.get("is_expected_product")).lower() != "yes":
+        return f"ШІ: інша модель — {js.get('product_seen') or '?'}"
+    if str(js.get("complete_and_working")).lower() == "no":
+        return f"ШІ: несправне / неповне — {js.get('problem_de') or ''}"
+    for k, why in (("only_accessory_box_or_part", "лише аксесуар / коробка"), ("reserved_sold_or_exchange", "зарезервовано / обмін"),
+                   ("price_is_for_something_else", "ціна не за весь товар")):
+        if js.get(k) is True:
+            return f"ШІ: {why} — {js.get('problem_de') or ''}"
+    return None
+
+
 # ------------------------------------------------------------------------------------------------ Discord (15.12)
 # Дзеркало каналу на Discord-сервері: вебхуки (адреси — у секретах GitHub, у лог не потрапляють). Угоди й «✅ weg» —
 # у канал країни (DISCORD_WEBHOOK_DE), ціни / поради / шахрайство — у спільний (DISCORD_WEBHOOK_INFO).
@@ -407,6 +486,17 @@ def discord_payload(text: str, kind: str, url: str | None = None, img: str | Non
     if img:
         emb["image"] = {"url": img}
     return {"username": "Tech Snipe", "avatar_url": AVATAR, "embeds": [emb]}
+
+
+def to_recheck(state: dict, now: datetime) -> tuple[str, dict] | None:
+    """Наступний живий пост, який публікувався до поточної повної перевірки."""
+    for iid, p in (state.get("ch_posted") or {}).items():
+        if p.get("v") != CHECK_V and not p.get("gone") and now - datetime.fromisoformat(p["at"]) < TRACK:
+            m = re.search(r"📉 (.+?) gebraucht sonst", p.get("text") or "")
+            t = re.search(r"🔥 <b>(.+?)</b>", p.get("text") or "")
+            if m and t:
+                return iid, {"name": html.unescape(m.group(1)), "lst": {"title": html.unescape(t.group(1))}}
+    return None
 
 
 def outdated(state: dict) -> list[str]:

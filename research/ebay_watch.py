@@ -760,17 +760,53 @@ def due(state: dict, key: str, sec: int, now: datetime) -> bool:
     return True
 
 
-def channel_check(client, iid: str, e: dict, state: dict | None = None) -> bool:
-    """14.12: перед публікацією в канал — ті самі перевірки, що для наших карток: опис і відгуки продавця."""
-    lst = e.get("lst") or {}
-    desc = fetch_desc(client, iid)
-    cost = float(lst.get("price") or 0) + float(lst.get("ship") or 0)
-    why = (["дефект"] if broken_reason(desc) else []) or risk_of(dict(lst, id=iid), desc, e.get("quick", 0))["hard"] \
-        or feedback_risk(seller_feedback(lst.get("seller")))["hard"]
-    if why:   # 14.12: відсіяне — матеріал для «Betrugsmasche der Woche»
-        print(f"   [канал] не публікую «{str(lst.get('title'))[:50]}»: {'; '.join(map(str, why))[:120]}")
-        if state is not None:
-            deal_channel.block(state, datetime.now(timezone.utc), lst.get("title"), cost, e.get("quick", 0), deal_channel.why_de(why))
+def channel_check(client, iid: str, e: dict, state: dict | None = None) -> bool | None:
+    """15.12: повна перевірка перед постом, як для RAM: наявність → характеристики → опис → продавець → фото й текст через ШІ.
+    True — публікувати; False — ні; None — eBay чи ШІ не відповіли (спробуємо пізніше, без перевірки не публікуємо)."""
+    import photo_check
+    import requests
+    lst, name = e.get("lst") or {}, e.get("name") or ""
+    CALLS["n"] += 1
+    try:
+        r = requests.get(ITEM_URL + iid, headers=client._headers(), timeout=20)
+        if r.status_code not in (200, 404):
+            return None
+        d = r.json() if r.status_code == 200 else {}
+    except Exception as ex:
+        print(f"   [канал] перевірка {iid}: {ex.__class__.__name__}")
+        return None
+    title = d.get("title") or lst.get("title") or ""
+    desc = d.get("description") or d.get("shortDescription") or ""
+    aspects = {a.get("name"): a.get("value") for a in d.get("localizedAspects") or []}
+    avail = (d.get("estimatedAvailabilities") or [{}])[0].get("estimatedAvailabilityStatus")
+    _DETAILS[str(iid)] = _details(d)
+    fresh_lst = dict(lst, **{k: v for k, v in listing_of(dict(d, itemId=iid)).items() if v is not None}) if d else lst
+    why = []
+    if not d or avail == "OUT_OF_STOCK":
+        why = ["уже продано / знято"]
+    elif not deal_channel.title_ok(name, title):
+        why = ["назва не проходить правило моделі"]
+    elif deal_channel.aspect_conflict(name, aspects):
+        why = [deal_channel.aspect_conflict(name, aspects)]
+    elif broken_reason(desc) or broken_reason(title):
+        why = [f"дефект: {broken_reason(desc) or broken_reason(title)}"]
+    else:
+        why = risk_of(fresh_lst, desc, e.get("quick", 0))["hard"] or feedback_risk(seller_feedback(fresh_lst.get("seller")))["hard"]
+    if not why:
+        imgs = [b for b in (photo_check._download(u) for u in ebay_images(d)) if b]
+        if not imgs:
+            return None
+        js = photo_check.ask_gemini(imgs, deal_channel.ai_prompt(name, title, desc, aspects))
+        if js is None:
+            print(f"   [канал] ШІ не відповів — «{title[:50]}» чекає")
+            return None
+        bad = deal_channel.ai_verdict(js)
+        why = [bad] if bad else []
+    if why:
+        print(f"   [канал] не публікую «{title[:50]}»: {'; '.join(map(str, why))[:160]}")
+        if state is not None and lst.get("price") is not None and "продано" not in why[0]:
+            cost = float(lst.get("price") or 0) + float(lst.get("ship") or 0)
+            deal_channel.block(state, datetime.now(timezone.utc), title, cost, e.get("quick", 0), deal_channel.why_de(why))
         return False
     return True
 
@@ -841,6 +877,22 @@ def channel_round(client, state: dict, now: datetime, chat: str):
             deal_channel.discord_delete(hook_de, p["d"])
         print(f"   [канал] прибрано помилковий пост {iid}")
     allowed = channel_allowed(client, state, now)
+    old = deal_channel.to_recheck(state, now) if allowed else None   # 15.12: живі пости — через повну перевірку
+    if old:
+        iid, e0 = old
+        p = state["ch_posted"][iid]
+        if deal_channel.avail_fetcher(client, ITEM_URL, CALLS)(iid) is False:   # уже продано — не видаляти, а «✅ Weg»
+            p["v"], p["nc"], v = deal_channel.CHECK_V, "", None
+        else:
+            v = channel_check(client, iid, e0)
+        if v is False:
+            state["ch_posted"].pop(iid)
+            deal_channel.tg("deleteMessage", {"chat_id": chat, "message_id": p["m"]})
+            if hook_de and p.get("d"):
+                deal_channel.discord_delete(hook_de, p["d"])
+            print(f"   [канал] прибрано пост, що не пройшов повну перевірку: {iid}")
+        elif v:
+            p["v"] = deal_channel.CHECK_V
     if allowed and due(state, "ch_scan_at", deal_channel.SCAN_EVERY, now):
         channel_scan(client, state, now)
     iid = deal_channel.publish_due(state, now, send, lambda i, e: channel_check(client, i, e, state)) if allowed else None
@@ -856,7 +908,12 @@ def channel_round(client, state: dict, now: datetime, chat: str):
         hist = {}
 
     if hook_de:   # 15.12: щойно підключений Discord — не порожній: угоди з Telegram, що ще продаються
+        one = deal_channel.avail_fetcher(client, ITEM_URL, CALLS)
         for p in deal_channel.backfill(state, now):
+            iid0 = next((k for k, v in state["ch_posted"].items() if v is p), "")
+            if one(iid0) is not True:   # 15.12: PlayStation Portal перенесли вже проданим
+                p["d"] = ""
+                continue
             p["d"] = deal_channel.discord_send(hook_de, deal_channel.discord_payload(p["text"], "deal", p["url"], p.get("img"))) or ""
     if hook_info and not state.get("ch_info_init"):
         text = deal_channel.price_text(hist, now)

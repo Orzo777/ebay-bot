@@ -199,3 +199,43 @@ class QuotaAndDiscordTest(unittest.TestCase):
         good = dc.post_text("Xbox Series S", lst(title="Microsoft Xbox Series S 512GB"), 428, 0.28)
         st = {"ch_posted": {"x": {"text": bad}, "y": {"text": good}, "z": {"text": dc.gone_text({"at": NOW.isoformat(), "text": good}, NOW)}}}
         self.assertEqual(dc.outdated(st), ["x"])
+
+
+class FullCheckTest(unittest.TestCase):
+    """15.12: перед постом — уся перевірка, як для RAM (наявність, характеристики, опис, продавець, фото через Gemini)."""
+
+    def run_check(self, name="Xbox Series S", title="Microsoft Xbox Series S 512GB Weiß", desc="Funktioniert einwandfrei, privat.",
+                  aspects=None, status="IN_STOCK", ai="yes", http=200):
+        import ebay_watch as ew
+        import photo_check
+        from unittest import mock
+        item = {"itemId": "v1|1|0", "title": title, "description": desc, "price": {"value": "320", "currency": "EUR"},
+                "seller": {"username": "s", "feedbackScore": 120, "feedbackPercentage": "100"}, "image": {"imageUrl": "http://x/s-l500.jpg"},
+                "shippingOptions": [{"shippingCost": {"value": "6"}}], "itemLocation": {"country": "DE"},
+                "localizedAspects": [{"name": k, "value": v} for k, v in (aspects or {}).items()],
+                "estimatedAvailabilities": [{"estimatedAvailabilityStatus": status}]}
+        resp = mock.Mock(status_code=http, json=lambda: item)
+        js = None if ai is None else {"is_expected_product": ai, "complete_and_working": "yes", "product_seen": "x"}
+        client = mock.Mock(_headers=lambda: {})
+        st = {}
+        e = {"name": name, "quick": 428, "lst": {"title": title, "price": 320.0, "ship": 6.0, "fb": 120, "seller": "s"}}
+        with mock.patch("requests.get", return_value=resp), mock.patch.object(ew, "seller_feedback", return_value=[]), \
+                mock.patch.object(photo_check, "_download", return_value=b"jpg"), mock.patch.object(photo_check, "ask_gemini", return_value=js):
+            return ew.channel_check(client, "v1|1|0", e, st)
+
+    def test_all_gates(self):
+        self.assertIs(self.run_check(), True)
+        self.assertIs(self.run_check(status="OUT_OF_STOCK"), False)                       # PlayStation Portal 15.12 — вже проданий
+        self.assertIs(self.run_check(http=404), False)
+        self.assertIs(self.run_check(aspects={"Plattform": "Microsoft Xbox One S"}), False)   # характеристики — інша консоль
+        self.assertIs(self.run_check(aspects={"Plattform": "Microsoft Xbox Series X|S"}), True)
+        self.assertIs(self.run_check(desc="Nur Bastler, geht nicht an, defekt"), False)
+        self.assertIs(self.run_check(ai="no"), False)                                     # на фото інше
+        self.assertIs(self.run_check(ai="unsure"), False)
+        self.assertIsNone(self.run_check(ai=None))                                        # Gemini не відповів — не публікуємо, чекаємо
+        self.assertIsNone(self.run_check(http=500))
+
+    def test_models_in(self):
+        self.assertEqual(dc.models_in("NVIDIA GeForce RTX 4060 Ti"), {"gpu": {"rtx4060ti"}})
+        self.assertIsNone(dc.aspect_conflict("PS5 Pro", {"Plattform": "Sony PlayStation 5"}))   # продавці так і пишуть
+        self.assertIsNotNone(dc.aspect_conflict("RTX 4060", {"Chipsatz/GPU-Modell": "NVIDIA GeForce RTX 4060 Ti"}))
