@@ -793,10 +793,13 @@ def channel_check(client, iid: str, e: dict, state: dict | None = None) -> bool 
     else:
         why = risk_of(fresh_lst, desc, e.get("quick", 0))["hard"] or feedback_risk(seller_feedback(fresh_lst.get("seller")))["hard"]
     if not why:
-        imgs = [b for b in (photo_check._download(u) for u in ebay_images(d)) if b]
+        if not deal_channel.ai_allowed(state, datetime.now(timezone.utc)):
+            print("   [канал] добовий ліміт Gemini для каналу вичерпано — чекаємо")
+            return None
+        imgs = [b for b in (photo_check._download(u) for u in ebay_images(d)[:2]) if b]
         if not imgs:
             return None
-        js = photo_check.ask_gemini(imgs, deal_channel.ai_prompt(name, title, desc, aspects))
+        js = photo_check.ask_gemini(imgs, deal_channel.ai_prompt(name, title, desc, aspects), budget=20)   # не тримаємо пошук RAM
         if js is None:
             print(f"   [канал] ШІ не відповів — «{title[:50]}» чекає")
             return None
@@ -884,7 +887,7 @@ def channel_round(client, state: dict, now: datetime, chat: str):
         if deal_channel.avail_fetcher(client, ITEM_URL, CALLS)(iid) is False:   # уже продано — не видаляти, а «✅ Weg»
             p["v"], p["nc"], v = deal_channel.CHECK_V, "", None
         else:
-            v = channel_check(client, iid, e0)
+            v = channel_check(client, iid, e0, state)
         if v is False:
             state["ch_posted"].pop(iid)
             deal_channel.tg("deleteMessage", {"chat_id": chat, "message_id": p["m"]})
@@ -893,9 +896,12 @@ def channel_round(client, state: dict, now: datetime, chat: str):
             print(f"   [канал] прибрано пост, що не пройшов повну перевірку: {iid}")
         elif v:
             p["v"] = deal_channel.CHECK_V
+        else:
+            p["rt"] = (now + timedelta(minutes=30)).isoformat()
     if allowed and due(state, "ch_scan_at", deal_channel.SCAN_EVERY, now):
         channel_scan(client, state, now)
-    iid = deal_channel.publish_due(state, now, send, lambda i, e: channel_check(client, i, e, state)) if allowed else None
+    # одна повна перевірка за коло: або старий пост, або новий лот
+    iid = deal_channel.publish_due(state, now, send, lambda i, e: channel_check(client, i, e, state)) if allowed and not old else None
     if iid:
         print(f"   [канал] опубліковано {iid}")
         p = state["ch_posted"][iid]

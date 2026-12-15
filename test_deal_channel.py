@@ -239,3 +239,20 @@ class FullCheckTest(unittest.TestCase):
         self.assertEqual(dc.models_in("NVIDIA GeForce RTX 4060 Ti"), {"gpu": {"rtx4060ti"}})
         self.assertIsNone(dc.aspect_conflict("PS5 Pro", {"Plattform": "Sony PlayStation 5"}))   # продавці так і пишуть
         self.assertIsNotNone(dc.aspect_conflict("RTX 4060", {"Chipsatz/GPU-Modell": "NVIDIA GeForce RTX 4060 Ti"}))
+
+    def test_no_hammering(self):
+        """Gemini не відповідає → одна спроба за коло, далі раз на 15 хв, до 4 разів; добова межа запитів."""
+        st, calls = {}, []
+        dc.enqueue(st, lst(id="a"), "RTX 4070", 745, 0.2, NOW)
+        dc.enqueue(st, lst(id="b"), "RTX 4070", 745, 0.3, NOW)
+        none = lambda i, e: calls.append(i)   # noqa: E731
+        dc.publish_due(st, NOW, lambda t, k: 1, none)
+        self.assertEqual(calls, ["b"])
+        dc.publish_due(st, NOW + timedelta(minutes=1), lambda t, k: 1, none)
+        self.assertEqual(calls, ["b", "a"])
+        for m in range(2, 110):
+            dc.publish_due(st, NOW + timedelta(minutes=m), lambda t, k: 1, none)
+        self.assertEqual((calls.count("a"), calls.count("b")), (4, 4))
+        c = {}
+        self.assertEqual(sum(dc.ai_allowed(c, NOW) for _ in range(100)), dc.AI_PER_DAY)
+        self.assertTrue(dc.ai_allowed(c, NOW + timedelta(days=1)))

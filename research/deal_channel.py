@@ -181,14 +181,20 @@ def publish_due(state: dict, now: datetime, send, check=None) -> str | None:
     last = state.get("ch_last")
     if not q or (last and now - datetime.fromisoformat(last) < timedelta(minutes=GAP_MIN)) or _today_posts(state, now) >= PER_DAY:
         return None
-    for iid in sorted(q, key=lambda k: -q[k]["disc"]):
+    # 15.12 (користувач: «щоб Gemini не впав»): не більше ОДНОЇ повної перевірки за коло — інакше пошук RAM чекав би;
+    # немає відповіді — наступна спроба через 15 хв, усього до 4 разів
+    ready = [k for k in q if q[k].get("next", "") <= now.isoformat()]
+    for iid in sorted(ready, key=lambda k: -q[k]["disc"])[:1]:
         e = q.pop(iid)
         ok = check(iid, e) if check is not None else True
-        if ok is None:   # ШІ чи eBay не відповіли — спробуємо пізніше, поки не застаріло
-            q[iid] = e
-            continue
+        if ok is None:
+            e["tries"] = e.get("tries", 0) + 1
+            if e["tries"] < 4:
+                e["next"] = (now + timedelta(minutes=15)).isoformat()
+                q[iid] = e
+            return None
         if not ok:
-            continue
+            return None
         mid = send(e["text"], keyboard(e["url"]))
         if not mid:
             return None
@@ -441,6 +447,22 @@ RTX 4060 Ti is not RTX 4060, Switch is not Switch OLED, M2 is not M1) or for an 
 "price_is_for_something_else": price per piece, deposit, rent, starting price, or only part of what the title names."""
 
 
+AI_PER_DAY = 40                  # запитів до Gemini від каналу на добу; решта — для оперативки
+
+
+def ai_allowed(state: dict | None, now: datetime) -> bool:
+    """Добовий ліміт каналу на Gemini (рахує й цей запит). Скінчився — лоти чекають, основний бот працює як завжди."""
+    if state is None:
+        return True
+    d, c = now.date().isoformat(), state.setdefault("ch_ai", {"d": "", "n": 0})
+    if c["d"] != d:
+        c["d"], c["n"] = d, 0
+    if c["n"] >= AI_PER_DAY:
+        return False
+    c["n"] += 1
+    return True
+
+
 def ai_verdict(js: dict | None) -> str | None:
     """→ причина відмови або None, якщо все гаразд. (js=None — ШІ не відповів, це вирішує той, хто викликає.)"""
     js = js or {}
@@ -491,7 +513,7 @@ def discord_payload(text: str, kind: str, url: str | None = None, img: str | Non
 def to_recheck(state: dict, now: datetime) -> tuple[str, dict] | None:
     """Наступний живий пост, який публікувався до поточної повної перевірки."""
     for iid, p in (state.get("ch_posted") or {}).items():
-        if p.get("v") != CHECK_V and not p.get("gone") and now - datetime.fromisoformat(p["at"]) < TRACK:
+        if p.get("v") != CHECK_V and not p.get("gone") and p.get("rt", "") <= now.isoformat() and now - datetime.fromisoformat(p["at"]) < TRACK:
             m = re.search(r"📉 (.+?) gebraucht sonst", p.get("text") or "")
             t = re.search(r"🔥 <b>(.+?)</b>", p.get("text") or "")
             if m and t:
