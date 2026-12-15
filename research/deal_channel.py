@@ -450,10 +450,20 @@ RTX 4060 Ti is not RTX 4060, Switch is not Switch OLED, M2 is not M1) or for an 
 AI_PER_DAY = 40                  # запитів до Gemini від каналу на добу; решта — для оперативки
 
 
+def ai_pause(state: dict | None, now: datetime, minutes: int = 60):
+    """Gemini не відповів каналу — канал мовчить годину: можливо, закінчується ліміт, він потрібен оперативці."""
+    if state is not None:
+        state["ch_ai_off"] = (now + timedelta(minutes=minutes)).isoformat()
+
+
 def ai_allowed(state: dict | None, now: datetime) -> bool:
-    """Добовий ліміт каналу на Gemini (рахує й цей запит). Скінчився — лоти чекають, основний бот працює як завжди."""
+    """Добовий ліміт каналу на Gemini (рахує й цей запит). Пріоритет — оперативка (користувач 15.12): якщо в основного
+    бота за останні 2 год були збої Gemini або сам канал щойно не отримав відповіді — канал Gemini не чіпає."""
     if state is None:
         return True
+    import health
+    if state.get("ch_ai_off", "") > now.isoformat() or health.totals(state.get("stats"), 2, now).get("photo_fail"):
+        return False
     d, c = now.date().isoformat(), state.setdefault("ch_ai", {"d": "", "n": 0})
     if c["d"] != d:
         c["d"], c["n"] = d, 0

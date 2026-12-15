@@ -256,3 +256,18 @@ class FullCheckTest(unittest.TestCase):
         c = {}
         self.assertEqual(sum(dc.ai_allowed(c, NOW) for _ in range(100)), dc.AI_PER_DAY)
         self.assertTrue(dc.ai_allowed(c, NOW + timedelta(days=1)))
+
+    def test_ram_first(self):
+        """Користувач 15.12: оперативка завжди вище — канал мовчить, коли Gemini збоїть в основного бота або в каналу."""
+        hour = NOW.strftime("%Y-%m-%dT%H")
+        self.assertFalse(dc.ai_allowed({"stats": {hour: {"photo_fail": 1}}}, NOW))
+        self.assertTrue(dc.ai_allowed({"stats": {hour: {"photo_ok": 5}}}, NOW))
+        st = {}
+        dc.ai_pause(st, NOW)
+        self.assertFalse(dc.ai_allowed(st, NOW + timedelta(minutes=59)))
+        self.assertTrue(dc.ai_allowed(st, NOW + timedelta(minutes=61)))
+        import inspect
+        import ebay_watch as ew
+        src = inspect.getsource(ew.poll_once)
+        self.assertGreater(src.index("channel_round("), src.index("fetch_auctions("))   # канал — після всієї роботи з RAM
+        self.assertGreater(src.index("channel_round("), src.index("ka_dispatch_check("))

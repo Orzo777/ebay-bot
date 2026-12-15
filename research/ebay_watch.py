@@ -794,7 +794,7 @@ def channel_check(client, iid: str, e: dict, state: dict | None = None) -> bool 
         why = risk_of(fresh_lst, desc, e.get("quick", 0))["hard"] or feedback_risk(seller_feedback(fresh_lst.get("seller")))["hard"]
     if not why:
         if not deal_channel.ai_allowed(state, datetime.now(timezone.utc)):
-            print("   [канал] добовий ліміт Gemini для каналу вичерпано — чекаємо")
+            print("   [канал] Gemini лишаємо оперативці (ліміт каналу або збої) — лот чекає")
             return None
         imgs = [b for b in (photo_check._download(u) for u in ebay_images(d)[:2]) if b]
         if not imgs:
@@ -802,6 +802,7 @@ def channel_check(client, iid: str, e: dict, state: dict | None = None) -> bool 
         js = photo_check.ask_gemini(imgs, deal_channel.ai_prompt(name, title, desc, aspects), budget=20)   # не тримаємо пошук RAM
         if js is None:
             print(f"   [канал] ШІ не відповів — «{title[:50]}» чекає")
+            deal_channel.ai_pause(state, datetime.now(timezone.utc))
             return None
         bad = deal_channel.ai_verdict(js)
         why = [bad] if bad else []
@@ -1015,11 +1016,6 @@ def poll_once(client, state: dict, dry_run: bool, now: datetime | None = None) -
             # 18.10 (воронка в тижневому звіті): скільки «бери» / «торгуйся» дійшло до тебе
             health.bump(state, "ebay_v_" + ("buy" if str(r.get("verdict")).startswith("BUY") else "neg"), 1, now)
         sent += 1
-    if chat:
-        try:
-            channel_round(client, state, now, chat)
-        except Exception as e:   # канал ніколи не валить основного сторожа
-            print(f"   [канал] {e.__class__.__name__}: {str(e)[:120]}")
     if due(state, "auction_at", 360, now):   # аукціони — раз на ~6 хв (квота API): у вікно 20 хв потрапляємо щонайменше двічі
         for q, cat, lo, hi in active(AUCTION_QUERIES):
             try:
@@ -1089,6 +1085,12 @@ def poll_once(client, state: dict, dry_run: bool, now: datetime | None = None) -
     if not dry_run and due(state, "hourly_at", 3600, now):   # ~раз на годину
         ka_dispatch_check(state, now)
         price_refresh_check(state, now)
+    # 15.12: канал — останнім у колі: спершу оголошення й аукціони RAM, пошта, сторожі; каналу — лише те, що лишилось
+    if chat:
+        try:
+            channel_round(client, state, now, chat)
+        except Exception as e:   # канал ніколи не валить основного сторожа
+            print(f"   [канал] {e.__class__.__name__}: {str(e)[:120]}")
     return sent + auctions_sent
 
 
