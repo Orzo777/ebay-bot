@@ -347,7 +347,7 @@ def summary_line(s: dict | None, period: str = "за добу") -> str | None:
     return "📣 Tech Snipe: " + " · ".join(parts)
 
 
-DISCORD = "https://discord.gg/hemHxKHbYB"   # безстрокове запрошення (16.12)
+DISCORD = "https://discord.gg/uuhGTYmd5G"   # безстрокове запрошення (16.12)
 INTRO = ("👋 <b>Willkommen bei den Technik-Deals!</b>\n\n"
          "Hier landen gebrauchte Technik-Angebote auf eBay.de, die <b>deutlich unter dem üblichen Preis</b> liegen – "
          "Konsolen, Apple, Steam Deck, VR, Drohnen, Grafikkarten und mehr.\n\n"
