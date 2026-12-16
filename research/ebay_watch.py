@@ -306,11 +306,16 @@ _MISDESC = re.compile(r"nicht\s+(?:wie\s+)?(?:beschrieben|deklariert|angegeben|a
                       r"counterfeit|\bfake\b", re.I)
 
 
+FB_UNKNOWN = "відгуки продавця НЕ перевірено (eBay не показав сторінку) — глянь їх сам перед покупкою"
+
+
 def feedback_risk(fb: list[dict] | None) -> dict:
     """Негатив «не прийшло / шахрай» серед відгуків як продавця — картки не буде; у новачка (до 20) — будь-який негатив.
     21.11: два й більше негативи «не як в описі / дефект / підробка» — картки не буде; один — помітне попередження."""
+    if fb is None:   # 16.12: з серверів GitHub сторінка відгуків часто не відкривається, а картка про це мовчала
+        return dict(hard=[], soft=[FB_UNKNOWN])
     hard, soft = [], []
-    neg = [f for f in fb or [] if f["type"] == "negative"]
+    neg = [f for f in fb if f["type"] == "negative"]
     if not neg:
         return dict(hard=hard, soft=soft)
     cut = lambda t: t[:90] + ("…" if len(t) > 90 else "")   # noqa: E731
@@ -794,7 +799,12 @@ def channel_check(client, iid: str, e: dict, state: dict | None = None) -> bool 
     elif broken_reason(desc) or broken_reason(title):
         why = [f"дефект: {broken_reason(desc) or broken_reason(title)}"]
     else:
-        why = risk_of(fresh_lst, desc, e.get("quick", 0))["hard"] or feedback_risk(seller_feedback(fresh_lst.get("seller")))["hard"]
+        fb = seller_feedback(fresh_lst.get("seller"))
+        why = risk_of(fresh_lst, desc, e.get("quick", 0))["hard"] or feedback_risk(fb)["hard"]
+        # 16.12: відгуків не видно — публікуємо лише від продавця з великою й чистою історією (цифри дає API), решта чекає
+        if not why and fb is None and not (int(fresh_lst.get("fb") or 0) >= 50 and float(fresh_lst.get("pct") or 0) >= 99):
+            print(f"   [канал] відгуки не відкрились, продавець малий ({fresh_lst.get('fb')}) — «{title[:50]}» чекає")
+            return None
     if not why:
         if not deal_channel.ai_allowed(state, datetime.now(timezone.utc)):
             print("   [канал] Gemini лишаємо оперативці (ліміт каналу або збої) — лот чекає")

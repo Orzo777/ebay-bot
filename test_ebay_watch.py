@@ -122,7 +122,9 @@ class TestRisk(unittest.TestCase):
         self.assertTrue(ew.feedback_risk(good + fb)["soft"])
         self.assertTrue(ew.feedback_risk(rude + good[:5])["hard"])        # новачок (до 20): будь-який негатив
         self.assertEqual(ew.feedback_risk(good[:5]), {"hard": [], "soft": []})
-        self.assertEqual(ew.feedback_risk(None), {"hard": [], "soft": []})   # сторінка недоступна — нічого не вирішуємо
+        # 16.12: сторінка недоступна — не відмова, але на картці про це сказано (мовчання виглядало як «перевірено»)
+        self.assertEqual(ew.feedback_risk(None), {"hard": [], "soft": [ew.FB_UNKNOWN]})
+        self.assertEqual(ew.feedback_risk([]), {"hard": [], "soft": []})
 
     def test_misdescribed_feedback_21_11(self):
         # 21.11: columbus-12 «Corsair LPX 32GB NEU» → 4-гігові планки з наклейками 32GB; до нашого відгуку — 100% за 12 міс.,

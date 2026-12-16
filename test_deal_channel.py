@@ -206,12 +206,12 @@ class FullCheckTest(unittest.TestCase):
     """15.12: перед постом — уся перевірка, як для RAM (наявність, характеристики, опис, продавець, фото через Gemini)."""
 
     def run_check(self, name="Xbox Series S", title="Microsoft Xbox Series S 512GB Weiß", desc="Funktioniert einwandfrei, privat.",
-                  aspects=None, status="IN_STOCK", ai="yes", http=200):
+                  aspects=None, status="IN_STOCK", ai="yes", http=200, feedback=(), score=120):
         import ebay_watch as ew
         import photo_check
         from unittest import mock
         item = {"itemId": "v1|1|0", "title": title, "description": desc, "price": {"value": "320", "currency": "EUR"},
-                "seller": {"username": "s", "feedbackScore": 120, "feedbackPercentage": "100"}, "image": {"imageUrl": "http://x/s-l500.jpg"},
+                "seller": {"username": "s", "feedbackScore": score, "feedbackPercentage": "100"}, "image": {"imageUrl": "http://x/s-l500.jpg"},
                 "shippingOptions": [{"shippingCost": {"value": "6"}}], "itemLocation": {"country": "DE"},
                 "categoryPath": "PC- & Videospiele|Konsolen",
                 "localizedAspects": [{"name": k, "value": v} for k, v in (aspects or {}).items()],
@@ -221,7 +221,7 @@ class FullCheckTest(unittest.TestCase):
         client = mock.Mock(_headers=lambda: {})
         st = {}
         e = {"name": name, "quick": 428, "lst": {"title": title, "price": 320.0, "ship": 6.0, "fb": 120, "seller": "s"}}
-        with mock.patch("requests.get", return_value=resp), mock.patch.object(ew, "seller_feedback", return_value=[]), \
+        with mock.patch("requests.get", return_value=resp), mock.patch.object(ew, "seller_feedback", return_value=None if feedback is None else list(feedback)), \
                 mock.patch.object(photo_check, "_download", return_value=b"jpg"), mock.patch.object(photo_check, "ask_gemini", return_value=js):
             return ew.channel_check(client, "v1|1|0", e, st)
 
@@ -236,6 +236,9 @@ class FullCheckTest(unittest.TestCase):
         self.assertIs(self.run_check(ai="unsure"), False)
         self.assertIsNone(self.run_check(ai=None))                                        # Gemini не відповів — не публікуємо, чекаємо
         self.assertIsNone(self.run_check(http=500))
+        self.assertIs(self.run_check(feedback=None), True)                                # відгуки не відкрились, але продавець великий
+        self.assertIsNone(self.run_check(feedback=None, score=11))                        # малий — чекаємо, не публікуємо
+        self.assertIs(self.run_check(feedback=[dict(type="negative", text="ohne Funktion", price=None)], score=301), False)
 
     def test_models_in(self):
         self.assertEqual(dc.models_in("NVIDIA GeForce RTX 4060 Ti"), {"gpu": {"rtx4060ti"}})
