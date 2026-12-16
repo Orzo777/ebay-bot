@@ -785,6 +785,10 @@ def channel_check(client, iid: str, e: dict, state: dict | None = None) -> bool 
         why = ["уже продано / знято"]
     elif not deal_channel.title_ok(name, title):
         why = ["назва не проходить правило моделі"]
+    elif not deal_channel.cat_ok(name, str(d.get("categoryPath") or "").split("|")):
+        why = [f"інша категорія: {str(d.get('categoryPath') or '?').split('|')[-1]}"]
+    elif deal_channel.text_trap(name, desc):
+        why = [f"опис: «{deal_channel.text_trap(name, desc)}»"]
     elif deal_channel.aspect_conflict(name, aspects):
         why = [deal_channel.aspect_conflict(name, aspects)]
     elif broken_reason(desc) or broken_reason(title):
@@ -839,12 +843,13 @@ def channel_scan(client, state: dict, now: datetime):
     seen = state.setdefault("ch_seen", {})
     for it in d.get("itemSummaries") or []:
         lst = listing_of(it)
+        lst["cats"] = [c.get("categoryName") for c in it.get("categories") or []]
         if lst["id"] in seen:
             continue
         seen[lst["id"]] = now.isoformat()
         if not deal_channel.fresh(lst, now):
             continue
-        if (deal_channel.title_ok(e[0], lst["title"]) and lst["ship"] is not None and lst["price"] is not None
+        if (deal_channel.title_ok(e[0], lst["title"]) and deal_channel.cat_ok(e[0], lst["cats"]) and lst["ship"] is not None and lst["price"] is not None
                 and lst["price"] + lst["ship"] < deal_channel.FLOOR * ref):   # 14.12: «нереально дешево» — для «Betrugsmasche»
             deal_channel.block(state, now, lst["title"], lst["price"] + lst["ship"], ref, "Preis unrealistisch niedrig")
         disc = deal_channel.candidate(e, lst, ref)

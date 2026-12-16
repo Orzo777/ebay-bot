@@ -1,0 +1,37 @@
+name: channel-audit
+
+# 16.12: прогін каналу на справжніх оголошеннях БЕЗ публікації (research/channel_audit.py) — лише вручну.
+# Gemini тут той самий, що в оперативки, тож: до 45 запитів, пауза 5 с, дві невдачі поспіль — стоп.
+
+on:
+  workflow_dispatch:
+    inputs:
+      per:
+        description: "Скільки найдешевших лотів на модель"
+        default: "2"
+      up:
+        description: "До якої частки базової ціни брати"
+        default: "0.97"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Audit
+        env:
+          EBAY_APP_ID: ${{ secrets.EBAY_APP_ID }}
+          EBAY_CERT_ID: ${{ secrets.EBAY_CERT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PYTHONIOENCODING: utf-8
+          PER: ${{ inputs.per }}
+          UP: ${{ inputs.up }}
+        run: python -u research/channel_audit.py --ai --per "$PER" --up "$UP"

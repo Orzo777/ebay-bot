@@ -32,7 +32,7 @@ PER_DAY, GAP_MIN = 8, 25
 QUEUE_TTL = timedelta(hours=2)  # кандидат у черзі довше — уже не свіжий
 TRACK = timedelta(hours=48)     # скільки стежимо, чи лот зник
 CHECK_EVERY = 300               # с, як часто дивимось, кого час перевірити на «зник?» (сам лот — next_check)
-CHECK_V = 2                     # версія повної перевірки; живі пости зі старою — перевіряємо знову
+CHECK_V = 3                     # версія повної перевірки; живі пости зі старою — перевіряємо знову
 SCAN_EVERY = 120                # с, одна модель за раз
 FRESH = timedelta(hours=6)
 
@@ -52,21 +52,30 @@ def load_cfg(path: str = CFG_PATH) -> dict:
 # «PS5 Disc + Samsung 980 Pro» пройшла як PS5 Pro, фігурки Tonies — як Toniebox. Тож для каналу — суворе правило назви
 # на кожну модель: (обов'язково, виключити). Моделі без правила (Toniebox, AirPods — підробки, «NVMe 4TB» — будь-яка,
 # iPad 10 — плутанина поколінь) у канал не йдуть.
-_GPU_X = r"defekt|laptop|notebook|\bpc\b|rechner|komplett|system|kühler|backplate|wasserkühl|bracket|halterung"
-_CPU_X = r"\bpc\b|rechner|bundle|mainboard|\bset\b|\bkit\b|aufrüst|kühler only"
+# 16.12 (користувач: «змоделюй усі ситуації»): прогін 2 006 справжніх оголошень усіх моделей → правила нижче. Типи помилок:
+# аксесуари й запчастини в назві з моделлю, неповні комплекти, дешевший варіант моделі проти бази дорожчого.
+_GPU_X = (r"defekt|laptop|notebook|\bpc\b|rechner|komplett|system|kühler\b|backplate|wasser|water|\bwb\b|\bekwb?\b|bracket|halterung"
+          r"|bridge|nvlink|\bsli\b|\boem\b|\bdell\b|\blenovo\b|\bhp\b|\btray\b|lüfter\s*für|nur\s*(?:der\s*)?lüfter|riser")
+_CPU_X = r"\bpc\b|rechner|bundle|mainboard|\bset\b|\bkit\b|aufrüst|kühler only|\btray\b"
+_MAC_X = r"\bpro\b|hülle|case|tasche|folio|qwerty\b|azerty|teclado|englisch|\bus\b[- ]?(?:layout|tastatur)"
 RULES = {
-    "PS5 Pro": (r"(?:ps5|playstation\s*5)\s*pro\b", r"\bps4\b|nur\s*controller|controller\s*only|dualsense\s*edge"),
+    "PS5 Pro": (r"(?:ps5|playstation\s*5)\s*pro\b", r"\bps4\b|nur\s*controller|controller\s*only|dualsense\s*edge|nur\s*laufwerk"),
     # Kinect до Series S не підключається — це Xbox One S (15.12: «Xbox Series S, 1 TB … & Kinekt» −43%)
-    "Xbox Series S": (r"\bseries\s*s\b", r"series\s*x(?!\s*[|/]\s*s)|controller\s*only|nur\s*controller|\bkine[ck]t|\bone\s*s\b"),
-    "Switch OLED": (r"\bswitch\b.*\boled\b|\boled[- ]?modell", r"switch\s*2|\blite\b|nur\s*(?:dock|joy)|non[- ]?oled|1st\s*gen|\bv[12]\b"),
-    "Steam Deck OLED": (r"steam\s*deck.*\boled\b", r"\bdock\b only|nur\s*dock"),
-    "Steam Deck LCD": (r"steam\s*deck", r"\boled\b|nur\s*dock|\bdock\b only"),
-    "ROG Ally": (r"\brog\s*ally\b", r"ally\s*x\b"),
-    "PlayStation Portal": (r"playstation\s*portal|\bps\s*portal", r""),
-    "Meta Quest 3": (r"quest\s*3\b(?!\s*s)", r"quest\s*3s"),
+    "Xbox Series S": (r"\bseries\s*s\b", r"series\s*x(?!\s*[|/]\s*s)|controller\s*only|nur\s*controller|\bkine[ck]t|\bone\s*s\b"
+                      r"|s\s*[/&]\s*x\b|\belite\b|expansion|erweiterung|monitor|koffer|race\s*controller"),
+    "Switch OLED": (r"\bswitch\b.*\boled\b|\boled[- ]?modell", r"switch\s*2|\blite\b|nur\s*(?:dock|joy)|non[- ]?oled|1st\s*gen|\bv[12]\b"
+                    r"|\b2x\b|joy-?con\s*(?:set|wireless)|dock(?:ing)?\s*station\s*heg|split\s*pad|gamepad|ersatz"),
+    "Steam Deck OLED": (r"steam\s*deck.*\boled\b", r"\bdock\b only|nur\s*dock|gemoddet|\bmod\b"),
+    # 64 ГБ — найдешевший варіант, а база — з 256/512 ГБ
+    "Steam Deck LCD": (r"steam\s*deck", r"\boled\b|nur\s*dock|\bdock\b only|docking|\b64\s*gb\b|gemoddet|tasche\b(?!.*gb)|hardcase"),
+    # звичайний Z1 помітно дешевший за Z1 Extreme — без «Extreme» не порівнюємо
+    "ROG Ally": (r"\brog\s*ally\b.*\bextrem|\bextrem.*\brog\s*ally\b", r"ally\s*x\b|display\s*für"),
+    "PlayStation Portal": (r"playstation\s*portal|\bps\s*portal", r"hülle|tasche|case\b|schutz"),
+    "Meta Quest 3": (r"quest\s*3\b(?!\s*s)", r"quest\s*3s|/\s*3s|elite\s*strap|kopfband|head\s*strap|ladestation|riemen|fit\s*kit|zubehör\s*[–-]"
+                     r"|controller\s*(?:links|rechts)"),
     "RTX 3060 12GB": (r"rtx\s*3060(?!\s*ti).*12\s*gb|12\s*gb.*rtx\s*3060(?!\s*ti)", _GPU_X),
     "RTX 4060": (r"rtx\s*4060(?!\s*ti)", _GPU_X),
-    "RTX 4060 Ti": (r"rtx\s*4060\s*ti", _GPU_X),
+    # RTX 4060 Ti прибрано: 8 і 16 ГБ — різні ціни, а база спільна
     "RTX 4070": (r"rtx\s*4070(?!\s*(?:ti|super))", _GPU_X),
     "RTX 4070 Super": (r"rtx\s*4070\s*super", _GPU_X + r"|ti\s*super"),
     "RTX 3080": (r"rtx\s*3080(?!\s*ti)", _GPU_X),
@@ -79,19 +88,34 @@ RULES = {
     "RX 9070 XT": (r"rx\s*9070\s*xt", _GPU_X),
     "Ryzen 7 7800X3D": (r"7800\s*x3d", _CPU_X),
     "Ryzen 7 5800X3D": (r"5800\s*x3d", _CPU_X),
-    "Samsung 990 Pro 2TB": (r"990\s*pro.*2\s*tb|2\s*tb.*990\s*pro", r"1\s*tb|4\s*tb"),
-    "iPad Air M2": (r"ipad\s*air.*\bm2\b", r"hülle|case|cover|tastatur only|\bm1\b|\bm3\b"),
-    "MacBook Air M1": (r"macbook\s*air.*\bm1\b", r"\bm2\b|\bm3\b|\bm4\b|\bpro\b|hülle|case|tasche"),
-    "MacBook Air M2": (r"macbook\s*air.*\bm2\b", r"\bm1\b|\bm3\b|\bm4\b|\bpro\b|15|hülle|case|tasche"),
+    "Samsung 990 Pro 2TB": (r"990\s*pro.*\b2\s*tb|\b2\s*tb.*990\s*pro", r"\b1\s*tb|\b4\s*tb"),
+    "iPad Air M2": (r"ipad\s*air.*\bm2\b", r"hülle|case|cover|tastatur only|keyboard|combo\s*touch|folio|gehäuse|\bm1\b|\bm3\b"),
+    "MacBook Air M1": (r"macbook\s*air.*\bm1\b", r"\bm2\b|\bm3\b|\bm4\b|" + _MAC_X),
+    "MacBook Air M2": (r"macbook\s*air.*\bm2\b", r"\bm1\b|\bm3\b|\bm4\b|\b15\b|" + _MAC_X),
     "Mac mini M4": (r"mac\s*mini.*\bm4\b", r"m4\s*pro"),
-    "DJI Mini 4 Pro": (r"mini\s*4\s*pro", r"\bnur\b|akku|propeller|fernbedienung only|controller only|ersatz"),
-    "GoPro Hero 12": (r"hero\s*12\b", r"akku|gehäuse|halterung|case|\bnur\b"),
-    "Dyson V15": (r"\bv15\b", r"akku|zubehör|aufsatz|düse|ersatz|filter|bürste|\bnur\b"),
-    "Raspberry Pi 5 8GB": (r"pi\s*5\b.*8\s*gb|8\s*gb.*pi\s*5\b", r"gehäuse only|case only|\bnur\b"),
+    # база — з пультом RC 2 (з екраном); без пульта чи з RC-N2 дрон дешевший і виглядав би «−25%»
+    "DJI Mini 4 Pro": (r"mini\s*4\s*pro\b.*\brc\s*-?2\b", r"\bnur\b|propeller|controller only|ersatz|rc-?\s*n\d|fernsteuerung\s*für|/\s*dji"),
+    "GoPro Hero 12": (r"hero\s*12\b", r"gehäuse|halterung|case|\bnur\b|usb-?c[- ]port"),
+    "Dyson V15": (r"\bv15\b", r"zubehör|aufsatz|düse|ersatz|filter|bürste|\bnur\b|gehäuse|motor|dok\b|akku\s*für|\bv11\b|sv22"),
 }
-# Для всіх: несправне, «лише коробка», пошук / обмін, заблоковане
-_ALL_X = re.compile(r"defekt|ersatzteil|bastler|kaputt|gesperrt|icloud|blacklist|leerkarton|nur\s*(?:die\s*)?(?:ovp|karton|box|hülle)"
-                    r"|\bovp\s*only|\bsuche\b|\btausch|attrappe|dummy", re.I)
+# Категорія eBay, де лежить сам пристрій (аксесуари, плати, екрани й водоблоки — в інших)
+_C = {"konsole": r"^Konsolen$", "gpu": r"^Grafik-/Videokarten$", "cpu": r"^CPUs/Prozessoren$", "mac": r"^Apple Notebooks$"}
+CATS = {"ROG Ally": r"^Konsolen$|^PC Notebooks", "Meta Quest 3": r"VR Brillen$", "Samsung 990 Pro 2TB": r"^Solid State Drives",
+        "iPad Air M2": r"^Tablets", "MacBook Air M1": _C["mac"], "MacBook Air M2": _C["mac"], "Mac mini M4": r"^Apple Desktops",
+        "DJI Mini 4 Pro": r"^Kamera-Drohnen$", "GoPro Hero 12": r"^Camcorder$|^Digitalkameras$", "Dyson V15": r"^Staubsauger$"}
+CATS.update({n: _C["konsole"] for n in ("PS5 Pro", "Xbox Series S", "Switch OLED", "Steam Deck OLED", "Steam Deck LCD", "PlayStation Portal")})
+CATS.update({n: _C["gpu"] for n in RULES if re.match(r"R[TX]X? ", n)})
+CATS.update({n: _C["cpu"] for n in RULES if n.startswith("Ryzen")})
+# Для всіх: несправне, неповне, «лише коробка», запчастини, пошук / обмін, заблоковане, лише самовивіз
+_ALL_X = re.compile(
+    r"defekt|bastler|kaputt|gesperrt|icloud|blacklist|leerkarton|attrappe|dummy|\bsuche\b|\btausch|kontogebunden|gebunden\b"
+    r"|ersatzteil|ersatzgerät|\bersatz\b|logic\s*-?board|mainboard|motherboard|display\s*assembly|handauflage|palmrest|bodenplatte"
+    r"|headless|screenless|\bb-?ware\b|akzeptabel|zustand\s*:?\s*naja|\bnaja\b"
+    r"|(?:geht|funktioniert|reagiert|lädt|läuft)\s*(?:leider\s*)?(?:nicht|nur)|doesn'?t\s*work|not\s*working|\bfaulty\b|for\s*parts|teildefekt"
+    r"|nur\s*(?:die\s*|der\s*|das\s*)?(?:ovp|karton|box|hülle|oled\s*tablet|tablet|konsole\b(?=\s*ohne))|\b(?:ovp|tablet|box|console)\s*only"
+    r"|ohne\s*(?:das\s*|die\s*|den\s*)?(?:controller|konsole|tablet|zubehör|kabel|alles|netzteil|ladegerät|akku|display|fernsteuerung|joy|ssd|festplatte)"
+    r"|no\s*controller|zubehör[- ]?set|\babholung\b|selbstabhol|\banzahlung\b|\bmiete|\bvermiet", re.I)
+_FOR = re.compile(r"\b(?:für|fuer|for|passend\s*zu|kompatibel\s*mit)\b", re.I)   # «Hülle für PS5 Pro» — модель після «für»
 
 
 def models(watch: list) -> list:
@@ -102,8 +126,17 @@ def models(watch: list) -> list:
 def title_ok(name: str, title: str) -> bool:
     inc, exc = RULES.get(name, ("", ""))
     t = str(title or "")
-    return bool(inc) and bool(re.search(inc, t, re.I)) and not (exc and re.search(exc, t, re.I)) and not _ALL_X.search(t) \
-        and not _OURS.search(t)
+    m = re.search(inc, t, re.I) if inc else None
+    if not m or (exc and re.search(exc, t, re.I)) or _ALL_X.search(t) or _OURS.search(t):
+        return False
+    f = _FOR.search(t)
+    return not (f and f.start() < m.start())   # спершу «für …», потім модель — це аксесуар
+
+
+def cat_ok(name: str, cats) -> bool:
+    """Хоч одна з категорій лота — та, де лежить сам пристрій. Категорія невідома — ні."""
+    rx = CATS.get(name)
+    return bool(rx) and any(re.search(rx, str(c or "").strip()) for c in (cats or []))
 
 
 def ref_price(hist: dict, name: str, today: datetime) -> float | None:
@@ -123,7 +156,7 @@ def candidate(entry: tuple, lst: dict, ref: float | None) -> float | None:
     name, _q, _cat, lo, hi, _must, _excl = entry
     if ref is None or lst.get("price") is None or lst.get("ship") is None or lst.get("group"):
         return None
-    if not title_ok(name, lst.get("title")):
+    if not title_ok(name, lst.get("title")) or not cat_ok(name, lst.get("cats")):
         return None
     if int(lst.get("fb") or 0) < 5 or (lst.get("pct") is not None and float(lst["pct"]) < 95):   # публічно — лише перевірені продавці
         return None
@@ -447,24 +480,81 @@ def aspect_conflict(name: str, aspects: dict) -> str | None:
     return None
 
 
+# Опис: прямі слова про несправність, неповний комплект чи блокування (назва про це мовчить). Заперечення
+# («keine Defekte», «nicht gesperrt») не чіпаємо — шукаємо лише ствердні форми.
+_PART = (r"(?:docking[- ]?station|dock|netzteil|ladegerät|ladekabel|controller|fernsteuerung|fernbedienung|joy-?cons?|akku|rückseite|display)")
+_TRAP = re.compile(
+    # частина пристрою + несправність
+    r"(?:display|bildschirm|akku|lüfter|laufwerk|hdmi|anschluss|controller|joy-?con|stick|taste\w*|tastatur|lautsprecher|kamera|touch\w*|gerät|"
+    r"konsole|karte|gimbal|button|port)\s+(?:[\w-]+\s+){0,4}?(?:defekt|kaputt|gebrochen|klemm\w*|häng\w*|hak\w*|prell\w*|(?:geht|funktioniert|"
+    r"reagiert|reagieren|gehen)\s+(?:leider\s+)?nicht|reagier\w*\s+nur)\b"
+    r"|(?:stick[- ]?drift|hat\s+(?:einen\s+|leichten\s+)?drift|driftet)\b|bildfehler|artefakte|pixelfehler|tote\w*\s+pixel|burn-?\s?in|eingebrannt"
+    r"|haarriss\w*|displaybruch|sprung\s+im|glasbruch|gesprungen|gerissen|wasserschaden|sturzschaden|riss\s+(?:im|am)\s+(?:display|glas|bildschirm)"
+    r"|linsen\s+(?:[\w-]+\s+){0,4}?kratzer|kratzer\s+(?:auf|an)\s+(?:den\s+|der\s+|beiden\s+)?linse"
+    r"|(?:online|psn|account|konto)[- ]?(?:ban\b|gebannt|gesperrt)|mdm\b|aktivierungssperre(?!\s+(?:ist|wurde)\s+(?:deaktiv|aufgehob|entfern))|bios[- ]?passwort|firmware[- ]?passwort"
+    r"|(?:muss|müsste|sollte)\s+(?:[\w-]+\s+){0,6}?(?:ausgetauscht|getauscht|repariert|ersetzt)"
+    r"|akku\w*\s*(?:[\w-]+\s+){0,3}?\(?:?\s*[1-7]\d\s?%|\b[1-7]\d\s?%\s*\)?\s*(?:battery|akku)|\b1[01]\d\s?°\s?c\b|beim\s+ersten\s+(?:drücken|tastendruck)"
+    r"|nur\s+die\s+konsole\b|einrastfunktion|wackelkontakt"
+    r"|für\s+bastler|als\s+ersatzteil|nur\s+(?:das\s+)?tablet\b", re.I)
+# чогось потрібного немає: «ohne Hülle, Kabel, Netzteil», «keine Docking Station», «Controller ist nicht dabei»
+_MISS = re.compile(r"\bohne\s+(?:[\w-]+,?\s+(?:und\s+|oder\s+)?){0,3}?" + _PART + r"\b|\bkein\w*\s+(?:[\w-]+,?\s+){0,1}?" + _PART +
+                   r"\b(?!\s*-?(?:drift|fehler|problem|schaden|schäden|bruch|kratzer|riss))|" + _PART +
+                   r"\s+(?:ist\s+|sind\s+|wird\s+|werden\s+)?(?:leider\s+)?(?:nicht\s+(?:dabei|enthalten|vorhanden|mitgeliefert|im\s+lieferumfang)|fehlt|fehlen)", re.I)
+_NEG = re.compile(r"\b(?:kein\w*|nicht|ohne|weder|noch|nie|niemals|frei\s+von|null|0)\W+(?:[\w-]+\W+){0,3}$", re.I)
+# чого не стосується «немає частини»: відеокарті й процесору не потрібні ні зарядка, ні док
+_NO_PARTS = re.compile(r"^(?:RTX|RX|Ryzen|Samsung|Mac mini)")
+
+
+def clean(desc: str) -> str:
+    """Опис без розмітки й стилів магазину (десятки КБ CSS витісняли з запиту до ШІ сам текст)."""
+    t = re.sub(r"(?is)<(style|script)\b.*?</\1\s*>", " ", desc or "")
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", t))).strip()
+
+
+def text_trap(name: str, desc: str) -> str | None:
+    """Перша ствердна фраза про ваду чи неповний комплект в описі → вона ж, або None."""
+    t = clean(desc)
+    for m in _TRAP.finditer(t):
+        if m.group(0).lower().startswith("nur ") or not _NEG.search(t[:m.start()]):   # «kein Stick-Drift», «keine Pixelfehler»
+            return m.group(0)[:80]
+    if not _NO_PARTS.match(name):
+        for m in _MISS.finditer(t):
+            w = m.group(0).lower()
+            # PS5 Pro завжди без дисковода, «ohne Disc-Laufwerk» — норма; зарядка Quest / Dyson — лише кабель, не критично
+            if "display" in w or ("netzteil" in w and name.startswith("iPad")) or ("kabel" in w and "netzteil" not in w and "ohne" not in w):
+                continue
+            return m.group(0)[:80]
+    return None
+
+
 def ai_prompt(name: str, title: str, desc: str, aspects: dict) -> str:
     asp = "; ".join(f"{k}: {v}" for k, v in list((aspects or {}).items())[:25])
     return f"""You check one used-tech listing before it is posted in a public deals channel. Be strict: a wrong post is worse than no post.
 Expected product: {name}
 Listing title: {title}
 Item specifics: {asp[:1500]}
-Description (German): {re.sub(r"<[^>]+>", " ", desc or "")[:2500]}
+Description (German): {clean(desc)[:3500]}
 
 Look at the photos AND the text. Reply with JSON only:
 {{"product_seen": "<exact model you see, with generation and variant>",
  "is_expected_product": "yes" | "no" | "unsure",
  "complete_and_working": "yes" | "no" | "unsure",
  "only_accessory_box_or_part": true | false,
+ "missing_essential_part": true | false,
+ "cheaper_variant": true | false,
+ "flaw_mentioned_or_visible": true | false,
  "reserved_sold_or_exchange": true | false,
  "price_is_for_something_else": true | false,
  "problem_de": "<one short German sentence, or empty>"}}
 "is_expected_product" is "no" for another generation or variant (Xbox One S is not Series S, PS5 is not PS5 Pro,
 RTX 4060 Ti is not RTX 4060, Switch is not Switch OLED, M2 is not M1) or for an accessory of it.
+"missing_essential_part": something normally needed is not included - controller for a home console, dock for a Nintendo
+Switch, remote control for a drone, charger for a laptop or handheld (a missing original box is fine).
+"cheaper_variant": a clearly cheaper variant than the usual one - drone without the RC 2 remote, 64GB Steam Deck,
+non-Extreme ROG Ally, foreign keyboard layout on a MacBook, very weak battery, heavy damage.
+"flaw_mentioned_or_visible": the text admits or the photos show ANY functional flaw or real damage, even if the seller plays it
+down or says it still works: sticking keys, drift, cracks, scratched lenses, dead pixels, worn-out battery, replaced or
+missing parts, loose port. Normal light signs of use are fine. Read the description to the very end - flaws are often there.
 "price_is_for_something_else": price per piece, deposit, rent, starting price, or only part of what the title names."""
 
 
@@ -501,7 +591,8 @@ def ai_verdict(js: dict | None) -> str | None:
         return f"ШІ: інша модель — {js.get('product_seen') or '?'}"
     if str(js.get("complete_and_working")).lower() == "no":
         return f"ШІ: несправне / неповне — {js.get('problem_de') or ''}"
-    for k, why in (("only_accessory_box_or_part", "лише аксесуар / коробка"), ("reserved_sold_or_exchange", "зарезервовано / обмін"),
+    for k, why in (("only_accessory_box_or_part", "лише аксесуар / коробка"), ("missing_essential_part", "неповний комплект"),
+                   ("cheaper_variant", "дешевший варіант"), ("flaw_mentioned_or_visible", "вада"), ("reserved_sold_or_exchange", "зарезервовано / обмін"),
                    ("price_is_for_something_else", "ціна не за весь товар")):
         if js.get(k) is True:
             return f"ШІ: {why} — {js.get('problem_de') or ''}"

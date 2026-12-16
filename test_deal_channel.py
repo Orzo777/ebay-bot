@@ -14,7 +14,8 @@ GPU = next(e for e in sw.WATCH if e[0] == "RTX 4070")
 
 def lst(**k):
     base = dict(id="v1|1|0", title="MSI GeForce RTX 4070 Ventus 2X 12GB", price=580.0, ship=6.99, url="https://www.ebay.de/itm/1",
-                created="2026-12-14T11:50:00.000Z", offer=True, cond="3000", seller="s", fb=120, pct=100.0, country="DE", group=False)
+                created="2026-12-14T11:50:00.000Z", offer=True, cond="3000", seller="s", fb=120, pct=100.0, country="DE", group=False,
+                cats=["Grafik-/Videokarten", "Computer, Tablets & Netzwerk"])
     base.update(k)
     return base
 
@@ -212,6 +213,7 @@ class FullCheckTest(unittest.TestCase):
         item = {"itemId": "v1|1|0", "title": title, "description": desc, "price": {"value": "320", "currency": "EUR"},
                 "seller": {"username": "s", "feedbackScore": 120, "feedbackPercentage": "100"}, "image": {"imageUrl": "http://x/s-l500.jpg"},
                 "shippingOptions": [{"shippingCost": {"value": "6"}}], "itemLocation": {"country": "DE"},
+                "categoryPath": "PC- & Videospiele|Konsolen",
                 "localizedAspects": [{"name": k, "value": v} for k, v in (aspects or {}).items()],
                 "estimatedAvailabilities": [{"estimatedAvailabilityStatus": status}]}
         resp = mock.Mock(status_code=http, json=lambda: item)
@@ -285,3 +287,72 @@ class FullCheckTest(unittest.TestCase):
         self.assertEqual([t[:25] for t in edits], ["✅ <b>Weg nach ~28 Min</b>"[:25]] * 2)     # і новий, і старий неточний
         dc.update_gone(st, NOW + timedelta(hours=9), lambda i: end, lambda p, t: edits.append(t))
         self.assertEqual(len(edits), 2)
+
+
+class RealListingsTest(unittest.TestCase):
+    """16.12 (користувач: «змоделюй усі можливі ситуації»): справжні назви й описи з прогону 2 006 оголошень eBay.de."""
+
+    BAD = {
+        "Xbox Series S": ["Microsoft Elite Series 2 Kabelloser Controller für Xbox Series S/X/One - Blau", "WD BLACK C50 1TB Storage SSD Card for Xbox Series S/X",
+                          "Seagate Storage Expansion Card 1 TB für Xbox Series X / Series S – guter Zustand",
+                          "POGA Pro Gaming-Koffer/Case mit integriertem Monitor, weiß, für xbox series s",
+                          "Microsoft Xbox Series S 512GB Spielkonsole mit Stromkabel – Ohne Controller", "Xbox Series S Konsole mit 512 GB ohne Kabel ohne alles in weiss #B-Ware"],
+        "PS5 Pro": ["Sony PlayStation 5 Pro 2 TB SSD Weiß/Schwarz OHNE Controller", "Sony PlayStation 5 Pro Digital Edition – Wie neu (Abholung)",
+                    "PS5 Disc Edition + Samsung 980 Pro 1TB SSD"],
+        "Switch OLED": ["Nintendo Switch oled, Tablet Only, Wifi doesnt Work", "Nintendo Switch OLED Zubehör-Set Weiß – OVP – Ohne Konsole",
+                        "Nintendo Switch OLED Konsole * Ersatzgerät * Switch OLED Tablet ohne Zubehör", "Nintendo Switch OLED Weiß 64GB Konsole - rechter Joy-Con geht nicht",
+                        "Nintendo Switch OLED Model Pokémon Scarlet & Violet Edition Ohne Das Tablet", "Nintendo Switch OLED Zelda / Nur OLED Tablet ohne Zubehör"],
+        "Steam Deck LCD": ["Original Valve Steam Deck Docking Station", "Valve Steam Deck 64 GB Handheld Spielekonsole", "Valve Steam Deck LCD 512 GB mit Dock - R-Taste reagiert nur teilweise",
+                           "SK hynix BC901 512GB NVMe M.2 2230 HFS512GEJ3X108N Steam Deck defekt"],
+        "ROG Ally": ["Asus ROG Ally Konsole RC71L AMD Ryzen Z1, 16GB 512GB in weiß", "Display für Asus Rog Ally RC71L Z1 Extreme"],
+        "Meta Quest 3": ["Meta Quest 3 Elite Strap mit Akku", "Original Meta Quest 3 Ladestation", "Tragetasche für Meta Quest 3 + Elite-Riemen"],
+        "RTX 3080": ["EKWB Vector FE RTX 3080 GPU-Wasserblock Schwarz", "GIGABYTE GeForce RTX 3080 GAMING OC WATERFORCE WB 10G"],
+        "RTX 3090": ["NVIDIA GeForce RTX NVLink Bridge 4-Slot RTX 3090 Founders Edition OVP SLI"],
+        "RTX 4060": ["Gaming PC RTX 4060 Ryzen 5 5600", "ASUS Dual GeForce RTX 4060 Ti EVO OC Edition 8GB"],
+        "MacBook Air M1": ["MacBook Air 13\" M1 2020 A2337 8GB 256GB Logicboard Mainboard", "Apple MacBook Air 13,3 Zoll M1 8GB 256GB SSD Silber A2337 headless/screenless",
+                           "Apple MacBook Air 13,3 Zoll (256GB SSD, M1, 8GB) Laptop - Silber - ohne Netzteil"],
+        "MacBook Air M2": ["ORIGINAL APPLE DISPLAY ASSEMBLY MACBOOK Air 13\" M2 A2681 STARLIGHT", "Apple MacBook Air 13\" M2 2022 A2681 8GB 256GB Teclado Español QWERTY ES"],
+        "iPad Air M2": ["Apple Magic Keyboard für 11\" iPad Air (M2) - Dänisch - Schwarz", "Smart Folio für iPad Air 13-inch (M2) - Denim"],
+        "DJI Mini 4 Pro": ["DJI Mini 4 Pro Drohne - wie NEU, mit Rechnung", "DJI Mini 4 Pro Kamera-Drohne, Flugbereit mit RC-N2 Fernsteuerung & Tragetasche",
+                           "DJI RC 2 Fernsteuerung für Mini 4 Pro Air 3 Air 3S Neo 5,5 FHD Display + Tasche", "DJI Mini 4 Pro Kameradrohne mit RC 2 Fernsteuerung KONTOGEBUNDEN"],
+        "GoPro Hero 12": ["USB-C Port für GoPro Hero 12 Black", "Kamera für GoPro Hero 12 Black"],
+        "Dyson V15": ["Dyson V15 Grundgehäuse mit Motor", "Dyson Floor Dok freistehende Ladestation mit Netzteil für Dyson V11 (Extra), V15"],
+    }
+    GOOD = {
+        "PS5 Pro": "Sony Playstation 5 Pro 2TB + Controller, alle Kabel, OVP", "Xbox Series S": "Microsoft Xbox Series S 512GB Weiß Heimkonsole mit Kabeln für Xbox Series X|S",
+        "Switch OLED": "Nintendo Switch OLED Konsole 64 GB weiß mit OVP, Dock, Joy-Con, Case", "Steam Deck LCD": "Valve Steam Deck 256gb LCD Konsole - Guter zustand",
+        "ROG Ally": "ASUS ROG Ally Z1 Extreme 512GB weiß Top-Zustand + 512GB microSD + Case + OVP", "Meta Quest 3": "Meta Quest 3 128GB VR-Headset - Weiß",
+        "RTX 3080": "MSI GeForce RTX 3080 GAMING X TRIO 10GB GDDR6X LHR Grafikkarte", "RTX 4060": "Palit GeForce RTX 4060 StormX 8GB GDDR6 PCIe x16 DP HDMI",
+        "MacBook Air M1": "Apple MacBook Air 2020 A2337 | M1 | 8GB | 256GB SSD | 13,3 Zoll | macOS", "iPad Air M2": "Apple iPad Air 11 Zoll M2 - 256 GB - Wi-Fi - Space Grau",
+        "DJI Mini 4 Pro": "DJI Mini 4 Pro Drohne mit RC2 Fernsteuerung und Tasche", "Dyson V15": "Dyson V15 Detect Absolute Kabelloser Stabstaubsauger, Gelb/Nickel"}
+
+    def test_titles(self):
+        for name, ts in self.BAD.items():
+            for t in ts:
+                self.assertFalse(dc.title_ok(name, t), f"{name}: {t}")
+        for name, t in self.GOOD.items():
+            self.assertTrue(dc.title_ok(name, t), f"{name}: {t}")
+
+    def test_every_model_has_category(self):
+        for e in dc.models(sw.WATCH):
+            self.assertIn(e[0], dc.CATS)
+        self.assertTrue(dc.cat_ok("RTX 3080", ["Grafik-/Videokarten", "Computer"]))
+        self.assertFalse(dc.cat_ok("RTX 3080", ["Wasserkühlung", "Computer"]))
+        self.assertFalse(dc.cat_ok("MacBook Air M1", ["Mainboards"]))
+        self.assertFalse(dc.cat_ok("PS5 Pro", []))
+
+    def test_descriptions(self):
+        bad = [("Switch OLED", "Es ist keine Docking Station , kein Netzteil , kein Original-Zubehör enthalten"), ("Switch OLED", "jedoch hat das Display haarrisse."),
+               ("Switch OLED", "voll funktionsfähig Ohne Kabel, nur die Konsole"), ("Meta Quest 3", "Auf den Linsen sind Kratzer vorhanden."),
+               ("Steam Deck LCD", "Leider hat der Akku gelitten (63% Battery Health)"),
+               ("Steam Deck LCD", "Die Rückseite müsste mit einem nicht originalen Teil ausgetauscht werden"), ("RTX 3090", "Die Karte erreicht bis zu 105°C bei der Hotspot"),
+               ("MacBook Air M1", "Mangel: Netzteil nicht im Lieferumfang"), ("Xbox Series S", "Verkauf ohne Controller, ohne Spiele"),
+               ("MacBook Air M2", "Bei etwa 4–6 Tasten ist nach längerer Nichtbenutzung beim ersten Drücken gelegentlich"), ("PS5 Pro", "Konsole geht nicht mehr an, Laufwerk defekt")]
+        for n, t in bad:
+            self.assertIsNotNone(dc.text_trap(n, t), t)
+        good = [("Xbox Series S", "Kein Stick-Drift, keine Pixelfehler, Controller funktioniert einwandfrei"), ("PS5 Pro", "PS5 Pro (2 TB, ohne Disc-Laufwerk) DualSense-Controller Alle Kabel"),
+                ("RTX 3060 12GB", "Lieferumfang: Grafikkarte (ohne Zubehör)."), ("MacBook Air M1", "Die Aktivierungssperre ist deaktiviert"),
+                ("iPad Air M2", "Ein Netzteil ist nicht im Lieferumfang enthalten."), ("MacBook Air M1", "Akkukapazität: 89 %, Ladezyklen: 365"),
+                ("Steam Deck OLED", "Buttons, Sticks, Trackpads und Lüfter laufen ohne Probleme. Ohne OVP"), ("DJI Mini 4 Pro", "es besteht keine Kontobindung")]
+        for n, t in good:
+            self.assertIsNone(dc.text_trap(n, t), t)
