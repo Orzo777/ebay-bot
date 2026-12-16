@@ -497,7 +497,7 @@ _TRAP = re.compile(
     r"|nur\s+die\s+konsole\b|einrastfunktion|wackelkontakt"
     r"|für\s+bastler|als\s+ersatzteil|nur\s+(?:das\s+)?tablet\b", re.I)
 # чогось потрібного немає: «ohne Hülle, Kabel, Netzteil», «keine Docking Station», «Controller ist nicht dabei»
-_MISS = re.compile(r"\bohne\s+(?:[\w-]+,?\s+(?:und\s+|oder\s+)?){0,3}?" + _PART + r"\b|\bkein\w*\s+(?:[\w-]+,?\s+){0,1}?" + _PART +
+_MISS = re.compile(r"\bohne\s+(?:[\w-]+,?\s+(?:und\s+|oder\s+)?){0,3}?" + _PART + r"\b|\bkein\w*\s+(?:[\w-]+\s+)?" + _PART +
                    r"\b(?!\s*-?(?:drift|fehler|problem|schaden|schäden|bruch|kratzer|riss))|" + _PART +
                    r"\s+(?:ist\s+|sind\s+|wird\s+|werden\s+)?(?:leider\s+)?(?:nicht\s+(?:dabei|enthalten|vorhanden|mitgeliefert|im\s+lieferumfang)|fehlt|fehlen)", re.I)
 _NEG = re.compile(r"\b(?:kein\w*|nicht|ohne|weder|noch|nie|niemals|frei\s+von|null|0)\W+(?:[\w-]+\W+){0,3}$", re.I)
