@@ -207,6 +207,19 @@ def publish_due(state: dict, now: datetime, send, check=None) -> str | None:
 
 
 # ------------------------------------------------------------------------------------------------ «✅ weg nach X Min»
+def ended_at(d: dict, now: datetime) -> datetime | None:
+    """Коли лот завершився (продано / знято), або None — ще продається. 16.12: для завершених eBay далі віддає
+    «IN_STOCK» — справжня ознака itemEndDate у минулому (4 угоди в каналі висіли як живі)."""
+    try:
+        end = datetime.fromisoformat(str(d.get("itemEndDate")).replace("Z", "+00:00"))
+    except ValueError:
+        end = None
+    if end and end <= now:
+        return end
+    av = (d.get("estimatedAvailabilities") or [{}])[0].get("estimatedAvailabilityStatus")
+    return now if av == "OUT_OF_STOCK" else None
+
+
 def gone_minutes(p: dict, now: datetime) -> int:
     try:
         t0 = datetime.fromisoformat(str(p.get("created") or p["at"]).replace("Z", "+00:00"))
@@ -228,19 +241,28 @@ def next_check(p: dict, now: datetime) -> str:
 
 
 def update_gone(state: dict, now: datetime, fetch_one, edit) -> int:
-    """fetch_one(item_id) → True (ще продається) / False (зник) / None (не знаємо — спробуємо пізніше).
-    edit(p, text) — дописати «✅ weg» у пост (Telegram і Discord). → скільки постів позначено."""
+    """fetch_one(item_id) → True (ще продається) / datetime (коли завершився) / False (зник) / None (не знаємо).
+    edit(p, text) — дописати «✅ weg» у пост (Telegram і Discord). → скільки постів позначено.
+    Пости, позначені до 16.12, раз уточнюємо: час був не продажу, а нашої перевірки («~24 Std»)."""
     posted = state.get("ch_posted", {})
     n = 0
     for iid, p in list(posted.items()):
-        if p.get("gone") or now - datetime.fromisoformat(p["at"]) >= TRACK or p.get("nc", "") > now.isoformat():
+        redo = p.get("gone") and not p.get("ge")
+        if not redo and (p.get("gone") or now - datetime.fromisoformat(p["at"]) >= TRACK or p.get("nc", "") > now.isoformat()):
             continue
         p["nc"] = next_check(p, now)
-        if fetch_one(iid) is not False:
+        res = fetch_one(iid)
+        if redo:
+            p["ge"] = 1
+            if isinstance(res, datetime) and abs(gone_minutes(p, res) - p.get("gone_min", 0)) > 5:
+                p["gone_min"] = gone_minutes(p, res)
+                edit(p, gone_text(p, res))
             continue
-        edit(p, gone_text(p, now))
-        p["gone"] = now.isoformat()
-        p["gone_min"] = gone_minutes(p, now)
+        if res is None or res is True:
+            continue
+        end = res if isinstance(res, datetime) else now
+        edit(p, gone_text(p, end))
+        p.update(gone=now.isoformat(), gone_min=gone_minutes(p, end), ge=1)
         n += 1
     cut = now - timedelta(days=7)
     for k in [k for k, p in posted.items() if datetime.fromisoformat(p["at"]) < cut]:
@@ -372,7 +394,7 @@ def avail_fetcher(client, item_url: str, calls: dict):
     """Один лот — один getItem (масовий getItems eBay нам не дозволяє: 403, 15.12)."""
     import requests
 
-    def fetch(iid: str) -> bool | None:
+    def fetch(iid: str) -> "bool | datetime | None":
         calls["n"] = calls.get("n", 0) + 1
         try:
             r = requests.get(item_url + iid, headers=client._headers(), timeout=20)
@@ -380,8 +402,7 @@ def avail_fetcher(client, item_url: str, calls: dict):
                 return False
             if r.status_code != 200:
                 return None
-            av = (r.json().get("estimatedAvailabilities") or [{}])[0]
-            return av.get("estimatedAvailabilityStatus", "IN_STOCK") != "OUT_OF_STOCK"
+            return ended_at(r.json(), datetime.now(timezone.utc)) or True
         except Exception as e:
             print(f"   [канал] перевірка «зник?»: {e.__class__.__name__}")
             return None

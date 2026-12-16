@@ -778,11 +778,10 @@ def channel_check(client, iid: str, e: dict, state: dict | None = None) -> bool 
     title = d.get("title") or lst.get("title") or ""
     desc = d.get("description") or d.get("shortDescription") or ""
     aspects = {a.get("name"): a.get("value") for a in d.get("localizedAspects") or []}
-    avail = (d.get("estimatedAvailabilities") or [{}])[0].get("estimatedAvailabilityStatus")
     _DETAILS[str(iid)] = _details(d)
     fresh_lst = dict(lst, **{k: v for k, v in listing_of(dict(d, itemId=iid)).items() if v is not None}) if d else lst
     why = []
-    if not d or avail == "OUT_OF_STOCK":
+    if not d or deal_channel.ended_at(d, datetime.now(timezone.utc)):
         why = ["уже продано / знято"]
     elif not deal_channel.title_ok(name, title):
         why = ["назва не проходить правило моделі"]
@@ -885,7 +884,7 @@ def channel_round(client, state: dict, now: datetime, chat: str):
     if old:
         iid, e0 = old
         p = state["ch_posted"][iid]
-        if deal_channel.avail_fetcher(client, ITEM_URL, CALLS)(iid) is False:   # уже продано — не видаляти, а «✅ Weg»
+        if deal_channel.avail_fetcher(client, ITEM_URL, CALLS)(iid) not in (True, None):   # уже продано — не видаляти, а «✅ Weg»
             p["v"], p["nc"], v = deal_channel.CHECK_V, "", None
         else:
             v = channel_check(client, iid, e0, state)

@@ -271,3 +271,17 @@ class FullCheckTest(unittest.TestCase):
         src = inspect.getsource(ew.poll_once)
         self.assertGreater(src.index("channel_round("), src.index("fetch_auctions("))   # канал — після всієї роботи з RAM
         self.assertGreater(src.index("channel_round("), src.index("ka_dispatch_check("))
+
+    def test_ended_listing_is_gone(self):
+        """16.12: завершений лот eBay віддає як IN_STOCK — дивимось на itemEndDate; час — коли продали, а не коли перевірили."""
+        stock = [{"estimatedAvailabilityStatus": "IN_STOCK"}]
+        self.assertIsNone(dc.ended_at({"estimatedAvailabilities": stock}, NOW))
+        self.assertIsNone(dc.ended_at({"estimatedAvailabilities": stock, "itemEndDate": "2026-12-20T10:00:00.000Z"}, NOW))
+        end = dc.ended_at({"estimatedAvailabilities": stock, "itemEndDate": "2026-12-14T11:58:00.000Z"}, NOW)
+        self.assertEqual(end.minute, 58)
+        mk = lambda **k: dict({"m": 1, "at": NOW.isoformat(), "text": "T", "created": "2026-12-14T11:30:00.000Z"}, **k)   # noqa: E731
+        st, edits = {"ch_posted": {"a": mk(), "old": mk(gone=NOW.isoformat(), gone_min=1440)}}, []
+        self.assertEqual(dc.update_gone(st, NOW + timedelta(hours=3), lambda i: end, lambda p, t: edits.append(t)), 1)
+        self.assertEqual([t[:25] for t in edits], ["✅ <b>Weg nach ~28 Min</b>"[:25]] * 2)     # і новий, і старий неточний
+        dc.update_gone(st, NOW + timedelta(hours=9), lambda i: end, lambda p, t: edits.append(t))
+        self.assertEqual(len(edits), 2)
