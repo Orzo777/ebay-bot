@@ -347,13 +347,15 @@ def summary_line(s: dict | None, period: str = "за добу") -> str | None:
     return "📣 Tech Snipe: " + " · ".join(parts)
 
 
+DISCORD = "https://discord.gg/hemHxKHbYB"   # безстрокове запрошення (16.12)
 INTRO = ("👋 <b>Willkommen bei den Technik-Deals!</b>\n\n"
          "Hier landen gebrauchte Technik-Angebote auf eBay.de, die <b>deutlich unter dem üblichen Preis</b> liegen – "
-         "Grafikkarten, Konsolen, Prozessoren, SSDs, Apple, Steam Deck, Drohnen, Kopfhörer und mehr.\n\n"
+         "Konsolen, Apple, Steam Deck, VR, Drohnen, Grafikkarten und mehr.\n\n"
          "🤖 Ein Bot prüft rund um die Uhr jedes neue Angebot: Preis gegen den Markt, Beschreibung, Verkäuferbewertungen. "
          "Fakes und Betrugsversuche werden aussortiert.\n"
          "✅ Ist ein Angebot weg, steht es am Post – oft nach wenigen Minuten. Benachrichtigungen an lassen lohnt sich.\n\n"
-         "Alle Käufe laufen direkt über eBay mit Käuferschutz. Kein Affiliate, keine Werbung.")
+         "Alle Käufe laufen direkt über eBay mit Käuferschutz. Kein Affiliate, keine Werbung.\n\n"
+         f"💬 Fragen, Wünsche, Austausch: <a href=\"{DISCORD}\">unser Discord</a>")
 
 
 def intro_due(state: dict, send, pin) -> bool:
