@@ -302,7 +302,7 @@ class RealListingsTest(unittest.TestCase):
                           "Microsoft Xbox Series S 512GB Spielkonsole mit Stromkabel – Ohne Controller", "Xbox Series S Konsole mit 512 GB ohne Kabel ohne alles in weiss #B-Ware"],
         "PS5 Pro": ["Sony PlayStation 5 Pro 2 TB SSD Weiß/Schwarz OHNE Controller", "Sony PlayStation 5 Pro Digital Edition – Wie neu (Abholung)",
                     "PS5 Disc Edition + Samsung 980 Pro 1TB SSD"],
-        "Switch OLED": ["Nintendo Switch oled, Tablet Only, Wifi doesnt Work", "Nintendo Switch OLED Zubehör-Set Weiß – OVP – Ohne Konsole",
+        "Switch OLED": ["Nintendo Switch oled, Tablet Only, Wifi doesnt Work", "Nintendo Switch OLED Zubehörpaket Dock  Netzteil HDMI Kabel", "Nintendo Switch OLED Zubehör-Set Weiß – OVP – Ohne Konsole",
                         "Nintendo Switch OLED Konsole * Ersatzgerät * Switch OLED Tablet ohne Zubehör", "Nintendo Switch OLED Weiß 64GB Konsole - rechter Joy-Con geht nicht",
                         "Nintendo Switch OLED Model Pokémon Scarlet & Violet Edition Ohne Das Tablet", "Nintendo Switch OLED Zelda / Nur OLED Tablet ohne Zubehör"],
         "Steam Deck LCD": ["Original Valve Steam Deck Docking Station", "Valve Steam Deck 64 GB Handheld Spielekonsole", "Valve Steam Deck LCD 512 GB mit Dock - R-Taste reagiert nur teilweise",
@@ -335,6 +335,10 @@ class RealListingsTest(unittest.TestCase):
                 self.assertFalse(dc.title_ok(name, t), f"{name}: {t}")
         for name, t in self.GOOD.items():
             self.assertTrue(dc.title_ok(name, t), f"{name}: {t}")
+
+    def test_bundle_with_accessories_is_fine(self):
+        self.assertTrue(dc.title_ok("Switch OLED", "Nintendo Switch Oled 64GB Schwarz – Neon Rot/Blau Mit Zubehörpaket"))
+        self.assertTrue(dc.title_ok("Xbox Series S", "Microsoft Xbox Series S 512 GB Weiß – Top Zustand, OVP + Zubehörpaket"))
 
     def test_every_model_has_category(self):
         for e in dc.models(sw.WATCH):

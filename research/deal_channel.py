@@ -26,7 +26,7 @@ except Exception:   # Windows без tzdata — лише для локальни
     _BERLIN = timezone(timedelta(hours=1))
 
 CFG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "channel.json")
-SHARE, FLOOR = 0.85, 0.45      # повна ціна ≤ 85% p25 вживаних оголошень моделі (і ≥ 45% — дешевше схоже на шахрая)
+SHARE, FLOOR = 0.85, 0.50      # повна ціна ≤ 85% p25 вживаних оголошень моделі (і ≥ 50% — дешевше схоже на шахрая)
 MIN_REF_N = 10                 # p25 з меншої кількості оголошень — ненадійна база
 PER_DAY, GAP_MIN = 8, 25
 QUEUE_TTL = timedelta(hours=2)  # кандидат у черзі довше — уже не свіжий
@@ -114,7 +114,7 @@ _ALL_X = re.compile(
     r"|(?:geht|funktioniert|reagiert|lädt|läuft)\s*(?:leider\s*)?(?:nicht|nur)|doesn'?t\s*work|not\s*working|\bfaulty\b|for\s*parts|teildefekt"
     r"|nur\s*(?:die\s*|der\s*|das\s*)?(?:ovp|karton|box|hülle|oled\s*tablet|tablet|konsole\b(?=\s*ohne))|\b(?:ovp|tablet|box|console)\s*only"
     r"|ohne\s*(?:das\s*|die\s*|den\s*)?(?:controller|konsole|tablet|zubehör|kabel|alles|netzteil|ladegerät|akku|display|fernsteuerung|joy|ssd|festplatte)"
-    r"|no\s*controller|zubehör[- ]?set|\babholung\b|selbstabhol|\banzahlung\b|\bmiete|\bvermiet", re.I)
+    r"|no\s*controller|zubehör[- ]?set|(?<!mit )(?<!inkl )(?<!inkl\. )(?<!inklusive )(?<!\+ )(?<!& )(?<!und )zubehör[- ]?paket|\babholung\b|selbstabhol|\banzahlung\b|\bmiete|\bvermiet", re.I)
 _FOR = re.compile(r"\b(?:für|fuer|for|passend\s*zu|kompatibel\s*mit)\b", re.I)   # «Hülle für PS5 Pro» — модель після «für»
 
 
@@ -497,7 +497,7 @@ _TRAP = re.compile(
     r"|nur\s+die\s+konsole\b|einrastfunktion|wackelkontakt"
     r"|für\s+bastler|als\s+ersatzteil|nur\s+(?:das\s+)?tablet\b", re.I)
 # чогось потрібного немає: «ohne Hülle, Kabel, Netzteil», «keine Docking Station», «Controller ist nicht dabei»
-_MISS = re.compile(r"\bohne\s+(?:[\w-]+,?\s+(?:und\s+|oder\s+)?){0,3}?" + _PART + r"\b|\bkein\w*\s+(?:[\w-]+\s+)?" + _PART +
+_MISS = re.compile(r"\bohne\s+(?:\w[\w-]*,?\s+(?:und\s+|oder\s+)?){0,3}?" + _PART + r"\b|\bkein\w*\s+(?:[\w-]+\s+)?" + _PART +
                    r"\b(?!\s*-?(?:drift|fehler|problem|schaden|schäden|bruch|kratzer|riss))|" + _PART +
                    r"\s+(?:ist\s+|sind\s+|wird\s+|werden\s+)?(?:leider\s+)?(?:nicht\s+(?:dabei|enthalten|vorhanden|mitgeliefert|im\s+lieferumfang)|fehlt|fehlen)", re.I)
 _NEG = re.compile(r"\b(?:kein\w*|nicht|ohne|weder|noch|nie|niemals|frei\s+von|null|0)\W+(?:[\w-]+\W+){0,3}$", re.I)
