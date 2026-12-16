@@ -363,3 +363,28 @@ class RealListingsTest(unittest.TestCase):
                 ("Steam Deck OLED", "Buttons, Sticks, Trackpads und Lüfter laufen ohne Probleme. Ohne OVP"), ("DJI Mini 4 Pro", "es besteht keine Kontobindung")]
         for n, t in good:
             self.assertIsNone(dc.text_trap(n, t), t)
+
+
+class FollowTest(unittest.TestCase):
+    """16.12: розсилка на сервери, що стежать за #deals-de; без токена або при помилці наш пост не страждає."""
+
+    def test_publish(self):
+        from unittest import mock
+        calls = []
+
+        def post(url, **k):
+            calls.append((url, k.get("headers")))
+            ok = mock.Mock(status_code=200, content=b"x", json=lambda: {"id": "7", "channel_id": "5"})
+            return ok if "crosspost" not in url else mock.Mock(status_code=self.code, content=b"x", json=lambda: {"message": "nope"})
+        pay = dc.discord_payload("T", "info")
+        with mock.patch("requests.post", side_effect=post):
+            self.code = 200
+            with mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": ""}):
+                self.assertEqual(dc.discord_send("https://hook", pay), "7")
+                self.assertEqual(len(calls), 1)
+            with mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "t"}):
+                self.assertEqual(dc.discord_send("https://hook", pay), "7")
+                self.assertTrue(calls[-1][0].endswith("/channels/5/messages/7/crosspost"))
+                self.assertEqual(calls[-1][1], {"Authorization": "Bot t"})
+                self.code = 403
+                self.assertEqual(dc.discord_send("https://hook", pay), "7")

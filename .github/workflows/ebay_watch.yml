@@ -70,6 +70,7 @@ jobs:
           # 15.12: Discord mirror of the public channel (research/deal_channel.py); off until these secrets exist
           DISCORD_WEBHOOK_DE: ${{ secrets.DISCORD_WEBHOOK_DE }}
           DISCORD_WEBHOOK_INFO: ${{ secrets.DISCORD_WEBHOOK_INFO }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}   # optional: publish to servers that follow #deals-de
           # 03.11: backup mailbox (research/backup_mail.py) - off until these secrets exist; address only in secrets
           MAIL_HOST: ${{ secrets.MAIL_HOST }}
           MAIL_USER: ${{ secrets.MAIL_USER }}

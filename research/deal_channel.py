@@ -674,11 +674,32 @@ def discord_send(hook: str, payload: dict) -> str | None:
     try:
         r = requests.post(hook, params={"wait": "true"}, json=payload, timeout=15)
         if r.status_code in (200, 204):
-            return (r.json() or {}).get("id") if r.content else None
+            js = (r.json() or {}) if r.content else {}
+            discord_publish(js.get("channel_id"), js.get("id"))
+            return js.get("id")
         print(f"   [discord] {r.status_code}")
     except Exception as e:
         print(f"   [discord] {e.__class__.__name__}")
     return None
+
+
+def discord_publish(channel_id: str | None, mid: str | None) -> bool:
+    """16.12: «опублікувати» пост каналу оголошень — тоді він сам з'являється на всіх серверах, що натиснули «Folgen».
+    Потрібен бот на нашому сервері (секрет DISCORD_BOT_TOKEN; права: бачити канал, писати, керувати повідомленнями).
+    Немає токена або канал звичайний — просто нічого не робимо: пост на нашому сервері вже є."""
+    import requests
+    tok = os.getenv("DISCORD_BOT_TOKEN", "")
+    if not (tok and channel_id and mid):
+        return False
+    try:
+        r = requests.post(f"https://discord.com/api/v10/channels/{channel_id}/messages/{mid}/crosspost",
+                          headers={"Authorization": f"Bot {tok}"}, timeout=15)
+        if r.status_code == 200:
+            return True
+        print(f"   [discord] розсилка серверам, що стежать: {r.status_code} {str((r.json() or {}).get('message') or '')[:80]}")
+    except Exception as e:
+        print(f"   [discord] розсилка: {e.__class__.__name__}")
+    return False
 
 
 def discord_edit(hook: str, mid: str, payload: dict):
