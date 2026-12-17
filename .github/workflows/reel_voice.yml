@@ -1,0 +1,38 @@
+name: reel-voice
+
+# 17.12: voice-over for a Tech Snipe short video (Gemini TTS). Manual only; the audio comes back as an artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      text:
+        description: "Sentences separated by |"
+        required: true
+      voices:
+        description: "Gemini voices, comma separated"
+        default: "Puck"
+
+permissions:
+  contents: read
+
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - name: Speak
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          REEL_TEXT: ${{ inputs.text }}
+          REEL_VOICES: ${{ inputs.voices }}
+        run: python research/reel_voice.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice
+          path: out/*.wav
+          retention-days: 3
