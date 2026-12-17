@@ -482,9 +482,26 @@ def apply_edits(r: dict, pr: dict, tx: dict, cost: float | None, ed: dict | None
     return done
 
 
+# 17.12 (користувач: «не для всіх, а лише для цієї»): разові доповнення до опису окремого товару.
+# Ключ — назва з покупки; title — точніша назва з наклейки; lines — рядки опису після «Die Daten».
+ITEM_NOTES = [
+    (re.compile(r"^\s*32\s?GB Samsung DDR4 3200 ?Mhz RAM SO[- ]?DIMM für DDR4 Notebook|M471A4G43CB1-?CWE", re.I), dict(
+        title="Samsung 32GB (1x32GB) DDR4-3200 SO-DIMM M471A4G43CB1-CWE",
+        lines=["• Original Lenovo-Ersatzteil (FRU 5M31K03125)", "",
+               "Hinweis zum MemTest-Foto: Im Testgerät läuft der Riegel mit 2133 MHz, weil dessen Prozessor nicht mehr "
+               "unterstützt. Der Riegel selbst kann 3200 MHz."])),
+]
+
+
+def item_note(title: str) -> dict | None:
+    return next((n for rx, n in ITEM_NOTES if rx.search(title or "")), None)
+
+
 def prepare(title: str, cost: float | None, row: int | None = None, comp_fn=competitors, edits: dict | None = None,
             ship: dict | None = None) -> dict | None:
     """Товар → ринок, ціна, німецькі тексти (спільне для картки й автопублікації). None — не впізнали."""
+    note = item_note(title)
+    title = note["title"] if note else title
     r = identify(title)
     if not r:
         return None
@@ -498,6 +515,8 @@ def prepare(title: str, cost: float | None, row: int | None = None, comp_fn=comp
         pr["warn"].insert(0, f"з назви не видно, скільки планок — порахував як ОДНУ на {r['spec']['total']} ГБ. "
                              f"Якщо це кіт, напиши: продати {row or 'N'} <назва з 2x…GB>")
     tx = ram_texts(title, r) if r["kind"] == "ram" else console_texts(title, r)
+    if note:
+        tx["desc"] = tx["desc"].replace("\n\nMit dabei:", "\n" + "\n".join(note["lines"]) + "\n\nMit dabei:", 1)
     base = tx["ship"]
     if ship:   # 20.10: перевиставлення / живе оголошення — доставка як на eBay (безкоштовна лишається безкоштовною)
         tx.update(ship_service=ship.get("service"))

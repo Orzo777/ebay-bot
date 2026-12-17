@@ -466,6 +466,22 @@ class EditsTest(unittest.TestCase):
         self.assertIn("c|змінити|3", [b.get("callback_data") for row in kb["inline_keyboard"] for b in row])
 
 
+class ItemNoteTest(unittest.TestCase):
+    """17.12: доповнення опису лише для однієї планки (Samsung 32GB, FRU Lenovo); решта — без змін."""
+
+    def test_only_this_module(self):
+        p = sell.prepare("32GB Samsung DDR4 3200 Mhz RAM SO DIMM für DDR4 Notebook ", 86.19, 9, lambda r: [])
+        d = p["tx"]["desc"]
+        self.assertEqual(d.count("FRU 5M31K03125"), 1)
+        self.assertIn("Im Testgerät läuft der Riegel mit 2133 MHz", d)
+        self.assertIn("0 Fehler", d)
+        self.assertLess(d.index("FRU"), d.index("Mit dabei:"))
+        self.assertIn("M471A4G43CB1-CWE", p["tx"]["title"])
+        self.assertLessEqual(len(p["tx"]["title"]), 80)
+        for t in ("Samsung 32GB DDR4 3200 SO-DIMM M471A4G43BB1-CWE", "Samsung 32GB (2x16GB) DDR4-3200 SO-DIMM"):
+            self.assertNotIn("FRU", sell.prepare(t, 80, 10, lambda r: [])["tx"]["desc"])
+
+
 if __name__ == "__main__":
     unittest.main()
 
