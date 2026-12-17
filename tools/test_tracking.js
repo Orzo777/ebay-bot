@@ -138,5 +138,26 @@ check('KA purchase → close replies for that ad', closes, [[['3531265450'], 'к
 mails.ledger = [msg('E1', 'eBay <ebay@ebay.de>', 'Bestellbestätigung für: Kingston 16GB DDR4', 'Artikelpreis: EUR 30,00\n/itm/123456789012')];
 ctx.processLedger();
 check('eBay purchase → nothing to close (replies are KA only)', closes.length, 1);
+// 17.12: особисті покупки (шини) — не в облік; їхня доставка не чіпає наші рядки; №13 прибирається раз
+const lastRow = deals.last, n3 = sent.length;
+mails.ledger = [msg('T1', 'eBay <ebay@ebay.de>', 'Bestellbestätigung für: MINERVA Ganzjahresreifen 215/45 R18 93V ALL SEASON MASTER XL 3PMSF Allwetter',
+  'Artikelpreis: EUR 78,78\n/itm/223456789012')];
+ctx.processLedger();
+check('tyres → not recorded, silent', [deals.last, sent.length, log.rows.some((r) => /особиста покупка/.test(r[4]))], [lastRow, n3, true]);
+const st8 = deals.cells['5:11'];
+deals.cells['5:11'] = 'Оплачено';
+mails.ledger = [msg('T2', 'eBay <ebay@ebay.de>', 'Ihr Artikel wurde versandt: Skill Ripjaws Spielzeug Reifen', '/itm/223456789012')];
+ctx.processLedger();
+check('personal parcel does not move our row', deals.cells['5:11'], 'Оплачено');
+deals.cells['5:11'] = st8;
+check('goods', ['Corsair Vengeance LP...', 'Samsung 32GB 2x16GB 3200', 'M471A4G43CB1-CWE Samsung', 'MSI A320 A Pro, AMD Ryzen 3 3200G', 'OWC 32GB', 'Xbox Series S',
+  'HP EliteDesk 800', 'Kingston Fury 16GB', 'Crucial 32GB Kit (16GBx2) PC4-25600'].filter((t) => !ctx.isGoods_(t)), []);
+check('not goods', ['MINERVA Ganzjahresreifen 215/45 R18 93V', 'Samsung Galaxy S21 128GB', 'Crucial MX500 1TB SSD', 'HyperX Cloud Headset', 'Jacke Herren XL',
+  'Winterreifen 205/55 R16 91H', 'Ihr Paket'].filter((t) => ctx.isGoods_(t)), []);
+deals.cells['17:3'] = 'MINERVA Ganzjahresreifen 215/45 R18'; deals.cells['17:7'] = 78.78; deals.cells['17:11'] = 'Оплачено'; deals.last = 17;
+delete store.FIX1217;
+ctx.fix1217_();
+check('№13 removed', [deals.cells['17:3'], deals.cells['17:7'], deals.cells['17:11'], /Прибрав з обліку №13/.test(last())], ['', '', '', true]);
+const n4 = sent.length; ctx.fix1217_(); check('only once', sent.length, n4);
 console.log(bad ? 'FAILED ' + bad : 'OK');
 process.exit(bad ? 1 : 0);

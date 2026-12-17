@@ -21,7 +21,7 @@
  *      OFFICE_BOT_TOKEN → у новому боті натиснути «Start» → функція connectOfficeBot → «Виконати».
  */
 
-const VER_LEDGER = '2026-12-17a';   // версія файлу: сторож порівнює з GitHub і нагадує оновити (при зміні файлу — підняти)
+const VER_LEDGER = '2026-12-17b';   // версія файлу: сторож порівнює з GitHub і нагадує оновити (при зміні файлу — підняти)
 const LEDGER_TITLE = 'Облік перепродажу';
 const LEDGER_FIRST = 5;          // перший рядок даних в «Угоди»
 const EUR_FMT = '#,##0.00 "€";-#,##0.00 "€";"–"';
@@ -343,6 +343,17 @@ function category_(t) {
   return 'Інше';
 }
 
+/** 17.12 (користувач: «нахера бот записав покупку шини, яку я собі замовив»): з листів eBay/KA в облік іде лише те, чим
+ *  торгуємо — RAM, консолі, ПК і комплектуючі. Решта — особисте: мовчки пропускаємо. Виняток — командою «купив 45 назва». */
+function isGoods_(t) {
+  t = String(t || '');
+  if (/ssd|nvme|festplatte|tastatur|keyboard|\bmaus\b|mouse|headset|kopfhörer|reifen|felge/i.test(t) && !/ddr\s?[345]/i.test(t)) return false;
+  if (category_(t) !== 'Інше') return true;
+  return /\b\d\s*[x×]\s*\d{1,2}\s*gb|\b\d{1,2}\s*gb\s*[x×]\s*\d\b|\bpc[345]l?-\d|\bl?[ur]?dimm/i.test(t) ||   // кіти без слова RAM
+    /vengeance|dominator|ballistix|hyperx|\bfury\b|trident|ripjaws|\baegis\b|\bviper\b|t-force|\bcm[khtw]\d|\bM[34]\d\d[A-Z]\d|\bowc\b/i.test(t) ||
+    /mainboard|motherboard|\bryzen\b|\bcore\s?i[3579]\b|\bi[3579]-\d{4,5}|grafikkarte|geforce|radeon|\b[rg]tx\s?\d|\brx\s?\d{3,4}|elitedesk|esprimo/i.test(t);
+}
+
 // ------------------------------------------------------------------ розбір листів
 // Лише листи-угоди (у темі), а не сповіщення підписок KA — їх сотні на день
 // 11.10: KA «Direkt kaufen» — лист KA «Dein Kauf wurde bestätigt!» без ціни; ціна, пересилка й Käuferschutz — лише в листі
@@ -444,6 +455,7 @@ function processLedger() {
           if (d2 && Math.abs(p.date - new Date(d2)) < 3 * 86400000) row = r2;
         }
         if (row) { what = 'купівля вже є'; }
+        else if (!isGoods_(p.title)) { what = 'пропущено (особиста покупка)'; row = ''; }
         else {
           row = addPurchase_({ date: p.date, title: p.title, src: p.src, link: p.link, price: p.price, ship: p.ship,
                                fee: p.fee, id: p.id, status: 'Оплачено' });
@@ -461,7 +473,11 @@ function processLedger() {
         row = on + LEDGER_FIRST - 1;
         what = outParcel_(on, p.kind === 'delivered' ? 'delivered' : 'transit', p.date);
       } else if (p.kind === 'shipped' || p.kind === 'delivered' || p.kind === 'cancel') {
-        row = findRow_(p.id, p.title, true);
+        row = findRow_(p.id, null, false);
+        if (!row) {   // за назвою; 17.12: посилка з особистою покупкою не може бути нашим товаром
+          row = findRow_(null, p.title, true);
+          if (row && !isGoods_(p.title) && isGoods_(deals.getRange(row, COL.title).getValue())) row = 0;
+        }
         const st = p.kind === 'shipped' ? 'В дорозі' : p.kind === 'delivered' ? 'Отримано' : 'Скасовано';
         if (row) {
           const cur = deals.getRange(row, COL.status).getValue();
@@ -524,7 +540,7 @@ function processLedger() {
   try { moneyBlock1011_(); } catch (e) { console.log('moneyBlock1011_: ' + e); }
   try { summaryNoReturned2111_(); } catch (e) { console.log('summaryNoReturned2111_: ' + e); }
   try { tidySheet1013_(); } catch (e) { console.log('tidySheet1013_: ' + e); }
-  try { fix1103_(); fix1103b_(); fix1106_(); } catch (e) { console.log('fix1103_: ' + e); }
+  try { fix1103_(); fix1103b_(); fix1106_(); fix1217_(); } catch (e) { console.log('fix1103_: ' + e); }
   try { assistConnect_(); } catch (e) { console.log('assistConnect_: ' + e); }
   try { enableButtons_(); } catch (e) { console.log('кнопки: ' + e); }
   if (full) props.setProperty('LEDGER_SCANNED', '1');
@@ -1920,6 +1936,21 @@ function relayThread_(m) {
       props.setProperty('RELAY_TRASH', JSON.stringify(t.slice(-150)));
       return this;
     } };
+}
+
+/** 17.12: особисті шини, записані як №13, — прибрати з обліку (раз). Формули рядка лишаються: без назви вони порожні. */
+function fix1217_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('FIX1217') || !props.getProperty('LEDGER_ID')) return;
+  const r = rowByN_(13);
+  if (r && /^MINERVA Ganzjahresreifen/i.test(r.title)) {
+    const sh = ledger_().getSheetByName('Угоди');
+    [COL.title, COL.date, COL.cat, COL.src, COL.link, COL.price, COL.ship, COL.fee, COL.status, COL.note, COL.id]
+      .forEach(function (c) { sh.getRange(13 + LEDGER_FIRST - 1, c).setValue(''); });
+    updEvent_(13, function () { return {}; });
+    notify_('🗑 Прибрав з обліку №13 (шини) — це особиста покупка. Надалі записую лише RAM, консолі, ПК і комплектуючі.');
+  }
+  props.setProperty('FIX1217', '1');
 }
 
 /** 06.11: №4 щойно відправлено, а посилки за схожою назвою взяли доставку іншого Corsair LPX — зняти хибне «доставлено». */
