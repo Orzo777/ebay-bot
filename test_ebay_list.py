@@ -40,6 +40,7 @@ class FakeEbay:
     """Підмінений requests.post: токени, фото, Verify/Add. verify_errors / add_errors — що поверне eBay."""
 
     def __init__(self, verify_inner="", add_inner="<ItemID>1234567890</ItemID>", token_status=200):
+        self.media_status = 201
         self.calls, self.verify_inner, self.add_inner, self.token_status = [], verify_inner, add_inner, token_status
 
     def __call__(self, url, headers=None, data=None, files=None, timeout=None):
@@ -48,11 +49,14 @@ class FakeEbay:
             if self.token_status != 200:
                 return R(self.token_status, js={"error": "invalid_grant", "error_description": "the provided authorization grant is invalid"})
             return R(js={"access_token": "AT", "refresh_token": "RT", "refresh_token_expires_in": 47304000})
+        if url == el.MEDIA_URL:   # 17.12: фото — Media API
+            self.calls.append(("image", files))
+            if self.media_status != 201:
+                return R(self.media_status, js={"errors": [{"errorId": 190203, "message": "unsupported format"}]})
+            n = sum(1 for c in self.calls if c[0] == "image")
+            return R(201, js={"imageUrl": f"https://i.ebayimg.com/p{n}.jpg", "expirationDate": "2027-01-16T00:00:00Z"})
         call = headers["X-EBAY-API-CALL-NAME"]
         self.calls.append((call, data if data is not None else files))
-        if call == "UploadSiteHostedPictures":
-            n = sum(1 for c in self.calls if c[0] == call)
-            return xml_resp(call, f"<SiteHostedPictureDetails><FullURL>https://i.ebayimg.com/p{n}.jpg</FullURL></SiteHostedPictureDetails>")
         fees = "<Fees><Fee><Name>ListingFee</Name><Fee currencyID=\"EUR\">0.0</Fee></Fee></Fees>"
         if call == "VerifyAddFixedPriceItem":
             return xml_resp(call, fees + self.verify_inner, "Failure" if "<SeverityCode>Error" in self.verify_inner else "Success")
@@ -193,12 +197,26 @@ class EbayModeTest(unittest.TestCase):
         d = {"mode": "publish", "row": 1, "title": "Corsair Vengeance LPX 32GB (2x16GB) DDR4-3200 CMK32GX4M2B3200C16", "cost": 70.63,
              "rt": "RT", "photos": [{"id": "P1", "t": "photo"}, {"id": "P2", "t": "photo"}, {"id": "D1", "t": "document"}]}
         ok, sent, back, fake = self.run_mode(d, files={"D1": b"<html>memtest</html>"})   # не картинка — пропускаємо
-        self.assertEqual([c[0] for c in fake.calls], ["token", "UploadSiteHostedPictures", "UploadSiteHostedPictures",
+        self.assertEqual([c[0] for c in fake.calls], ["token", "image", "image",
                                                       "VerifyAddFixedPriceItem", "AddFixedPriceItem"])
         self.assertEqual(back[0]["kind"], "listed")
         self.assertEqual(back[0]["item_id"], "1234567890")
         self.assertIn("https://www.ebay.de/itm/1234567890", json.dumps(sent[0][1]))
         self.assertIn("виставлено на eBay", sent[0][0])
+
+    def test_photo_rejected_publishes_nothing(self):
+        fake = FakeEbay()
+        fake.media_status = 400
+        d = {"mode": "publish", "row": 1, "title": "Corsair Vengeance LPX 32GB (2x16GB) DDR4-3200 CMK32GX4M2B3200C16", "cost": 70.63,
+             "rt": "RT", "photos": [{"id": "P1", "t": "photo"}]}
+        ok, sent, back, fake = self.run_mode(d, fake)
+        self.assertEqual([c[0] for c in fake.calls], ["token", "image"])
+        self.assertIn("фото не прийнято: unsupported format", sent[0][0])
+        self.assertIn("Нічого не опубліковано", sent[0][0])
+        self.assertEqual(back, [])
+        fake.media_status = 401
+        with self.assertRaises(el.AuthError):
+            el.upload_picture(b"\xff\xd8\xffx", "n", "T", fake)
 
     def test_relist(self):
         # 18.10 (крок 6): «♻️ Перевиставити» — завершити старе, виставити нове з тими самими фото й ціною

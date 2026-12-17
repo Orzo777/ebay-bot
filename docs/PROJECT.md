@@ -272,6 +272,12 @@ assist.yml → research/assist.py запускає **Claude Code** (`claude -p`,
 
 Нові записи — зверху.
 
+### 17.12.2026
+
+- **Виставлення на eBay: нове завантаження фото.** eBay вимкнув UploadSiteHostedPictures (№12: «eBay відповів не XML (HTTP 404)»)
+  → Media API createImageFromFile, дозвіл той самий. Назва, опис, ціна й публікація — без змін.
+- Разовий додаток до опису для №12 (Samsung 32GB, FRU Lenovo, пояснення про 2133 МГц) — ITEM_NOTES у research/sell.py.
+
 ### 16.12.2026
 
 - **Discord: стрічка для чужих серверів** — якщо #deals-de — канал оголошень і є секрет DISCORD_BOT_TOKEN, бот після кожного
