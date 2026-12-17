@@ -1056,12 +1056,17 @@ def ebay_mode(d: dict, key: str, post=None, file_fn=tg_file, send=None, back=pos
 
     row, dry = d.get("row"), bool(d.get("dry"))
     what = f"№{row}" if row else "товару"
+
+    def failed(text: str) -> bool:   # 17.12: точно не опубліковано → Apps Script знімає 15-хв заборону на повтор
+        if not dry and row:
+            back({"kind": "pub_failed", "row": row}, key)
+        return send(text, None)
     if not d.get("rt"):
         return send("🔑 eBay ще не підключено — напиши «ebay вхід».", None)
     p = prepare(d.get("title") or "", float(d["cost"]) if d.get("cost") not in (None, "") else None, row, comp_fn,
                 d.get("edits"), d.get("ship"))
     if not p:
-        return send(f"🤔 Не впізнав товар {what} — виставляти автоматично не буду. Напиши «продати {row} &lt;назва повніше&gt;».", None)
+        return failed(f"🤔 Не впізнав товар {what} — виставляти автоматично не буду. Напиши «продати {row} &lt;назва повніше&gt;».")
     tx, pr = p["tx"], p["pr"]
     ip = item_prices(pr, tx["ship"])
     try:
@@ -1079,13 +1084,16 @@ def ebay_mode(d: dict, key: str, post=None, file_fn=tg_file, send=None, back=pos
                 data = studio_or_original(data)
             pics.append(el.upload_picture(data, f"n{row}-{i + 1}", token, post))
         if not pics:
-            return send(f"📸 Для {what} немає фото — надішли фото в бот з номером у підписі («{row}»), потім натисни ще раз.", None)
+            return failed(f"📸 Для {what} немає фото — надішли фото в бот з номером у підписі («{row}»), потім натисни ще раз.")
         res = el.verify_and_add(p["r"]["kind"], tx, ip, pics, f"ledger-{row}", token, post, dry)
     except el.AuthError as e:
         back({"kind": "ebay_bad"}, key)
-        return send("🔑 Ключ eBay більше не діє (" + html.escape(str(e)[:120]) + "). Напиши «ebay вхід» — підключимо знову.", None)
+        return failed("🔑 Ключ eBay більше не діє (" + html.escape(str(e)[:120]) + "). Напиши «ebay вхід» — підключимо знову.")
+    except el.MaybePublished as e:
+        return send(f"❓ {what}: eBay не відповів на останньому кроці ({html.escape(str(e)[:200])}). Оголошення <b>могло</b> "
+                    "з'явитися — спершу глянь «Mein eBay → Verkaufen → Aktiv». Якщо його там немає, через 15 хв натисни ще раз.", None)
     except el.EbayError as e:
-        return send(f"⚠️ Не вийшло виставити {what}: {html.escape(str(e)[:300])}\nНічого не опубліковано. Перешли це Claude.", None)
+        return failed(f"⚠️ Не вийшло виставити {what}: {html.escape(str(e)[:300])}\nНічого не опубліковано. Перешли це Claude.")
     warn = ("\nℹ️ eBay каже:\n" + _short(el.explain(res["warnings"]), 4)) if res["warnings"] else ""
     parts = ", ".join(f"{k} {money_de(v)} €" for k, v in (res.get("fees") or {}).items())
     fee = (f"комісія за виставлення {money_de(res['fee'])} €" + (f": {parts}" if parts else "")) if res["fee"] else "без комісії за виставлення"
@@ -1094,7 +1102,7 @@ def ebay_mode(d: dict, key: str, post=None, file_fn=tg_file, send=None, back=pos
         # Verify показує 0,50 € без урахування цього ліміту — реально 0 €
         fee = "виставлення безкоштовне (eBay рахує 0,50 € лише після 320 оголошень на місяць)"
     if not res["ok"]:
-        return send(f"⚠️ eBay не прийняв оголошення {what}:\n{_short(res['errors'])}\nНічого не опубліковано. Перешли це Claude." + warn, None)
+        return failed(f"⚠️ eBay не прийняв оголошення {what}:\n{_short(res['errors'])}\nНічого не опубліковано. Перешли це Claude." + warn)
     if dry:
         var = "".join(f"\n• {k}: " + ("eBay не прийняв" if v is None else f"{money_de(v)} €")
                       for k, v in (res.get("variants") or {}).items())

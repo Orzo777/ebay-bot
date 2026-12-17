@@ -213,10 +213,25 @@ class EbayModeTest(unittest.TestCase):
         self.assertEqual([c[0] for c in fake.calls], ["token", "image"])
         self.assertIn("фото не прийнято: unsupported format", sent[0][0])
         self.assertIn("Нічого не опубліковано", sent[0][0])
-        self.assertEqual(back, [])
+        self.assertEqual(back, [{"kind": "pub_failed", "row": 1}])   # 17.12: повторити можна одразу
+        dry = self.run_mode(dict(d, dry=True), fake)[2]
+        self.assertEqual(dry, [])
         fake.media_status = 401
         with self.assertRaises(el.AuthError):
             el.upload_picture(b"\xff\xd8\xffx", "n", "T", fake)
+
+    def test_unclear_last_step_keeps_the_lock(self):
+        class Cut(FakeEbay):
+            def __call__(self, url, headers=None, **k):
+                if (headers or {}).get("X-EBAY-API-CALL-NAME") == "AddFixedPriceItem":
+                    return R(502, body=b"<html>bad gateway")
+                return super().__call__(url, headers=headers, **k)
+        d = {"mode": "publish", "row": 1, "title": "Corsair Vengeance LPX 32GB (2x16GB) DDR4-3200 CMK32GX4M2B3200C16", "cost": 70.63,
+             "rt": "RT", "photos": [{"id": "P1", "t": "photo"}]}
+        _, sent, back, _ = self.run_mode(d, Cut())
+        self.assertEqual(back, [])                      # могло опублікуватись — заборона лишається, дубля не буде
+        self.assertIn("могло", sent[0][0])
+        self.assertNotIn("Нічого не опубліковано", sent[0][0])
 
     def test_relist(self):
         # 18.10 (крок 6): «♻️ Перевиставити» — завершити старе, виставити нове з тими самими фото й ціною
@@ -303,12 +318,12 @@ class EbayModeTest(unittest.TestCase):
         self.assertEqual(back, [])
         ok, sent, back, fake = self.run_mode(dict(d, dry=False), FakeEbay(verify_inner=err("Bad thing", "1")))
         self.assertIn("не прийняв", sent[0][0])
-        self.assertEqual(back, [])
+        self.assertEqual(back, [{"kind": "pub_failed", "row": 1}])
 
     def test_publish_revoked_key(self):
         d = {"mode": "publish", "row": 1, "title": "Kingston 2x16GB DDR4 3200", "cost": 50, "rt": "RT", "photos": [{"id": "P1", "t": "photo"}]}
         ok, sent, back, fake = self.run_mode(d, FakeEbay(token_status=400))
-        self.assertEqual(back, [{"kind": "ebay_bad"}])
+        self.assertEqual(back, [{"kind": "ebay_bad"}, {"kind": "pub_failed", "row": 1}])
         self.assertIn("ebay вхід", sent[0][0])
 
     def test_publish_no_photos(self):

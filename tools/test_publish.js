@@ -344,6 +344,13 @@ check('twin prompt also offers a separate listing', last()[1].inline_keyboard[1]
 const ghS = gh.length;
 ctx.officeCallback({ id: 'q', data: 'c|окремо|7', message: { chat: { id: 7 }, message_id: 103 } });
 check('separate → normal publish', [gh.length, opened().mode, opened().row], [ghS + 1, 'publish', 7]);
+// 17.12: невдала спроба (фото / перевірка eBay) знімає 15-хв заборону; без цього повтор — «уже виставляється»
+const ghF = gh.length;
+ctx.officeCallback({ id: 'q', data: 'c|окремо|7', message: { chat: { id: 7 }, message_id: 104 } });
+check('second press is blocked', [gh.length, /уже виставляється/.test(last()[0])], [ghF, true]);
+ctx.sealedPost(ctx.seal_({ kind: 'pub_failed', row: 7 }, '123:ABC', 'pf1'));
+ctx.officeCallback({ id: 'q', data: 'c|окремо|7', message: { chat: { id: 7 }, message_id: 105 } });
+check('after a failed publish a retry goes through', [gh.length, opened().mode], [ghF + 1, 'publish']);
 store.EBAY_PUB = '{}';
 ctx.officeCallback({ id: 'q', data: 'c|додати-до|7', message: { chat: { id: 7 }, message_id: 101 } });
 check('merge dispatched', [opened().mode, opened().item_id, opened().twin, opened().price], ['merge', '336849011147', 6, 175]);

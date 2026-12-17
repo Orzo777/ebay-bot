@@ -21,7 +21,7 @@
  *      OFFICE_BOT_TOKEN → у новому боті натиснути «Start» → функція connectOfficeBot → «Виконати».
  */
 
-const VER_LEDGER = '2026-12-13a';   // версія файлу: сторож порівнює з GitHub і нагадує оновити (при зміні файлу — підняти)
+const VER_LEDGER = '2026-12-17a';   // версія файлу: сторож порівнює з GitHub і нагадує оновити (при зміні файлу — підняти)
 const LEDGER_TITLE = 'Облік перепродажу';
 const LEDGER_FIRST = 5;          // перший рядок даних в «Угоди»
 const EUR_FMT = '#,##0.00 "€";-#,##0.00 "€";"–"';
@@ -2540,6 +2540,10 @@ function sealedPost(s) {
   } else if (d.kind === 'merged' && d.row && d.item_id) {   // 18.10: +1 шт до оголошення близнюка — рядок «Виставлено»
     const chat = props.getProperty('TELEGRAM_CHAT_ID');
     listedCommand_({ text: 'виставив ' + d.row + (d.price ? ' ' + d.price : ''), chat: { id: chat }, _auto: true }, String(d.item_id));
+  } else if (d.kind === 'pub_failed' && d.row) {   // 17.12: eBay точно нічого не опублікував — можна пробувати одразу
+    const pub = JSON.parse(props.getProperty('EBAY_PUB') || '{}');
+    delete pub[d.row];
+    props.setProperty('EBAY_PUB', JSON.stringify(pub));
   } else if (d.kind === 'sign_key' && d.k && d.p) {   // 31.10: ключ підпису eBay (Finances API для продавців з ЄС) — лише тут
     PropertiesService.getScriptProperties().setProperty('EBAY_SIGN', JSON.stringify({ k: d.k, p: d.p, id: d.id || '' }));
   } else if (d.kind === 'carrier' && d.row && d.carrier) {   // 31.10: перевізник з замовлення eBay (Hermes / DPD — однакові номери)

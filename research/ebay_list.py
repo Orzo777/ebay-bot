@@ -40,6 +40,10 @@ class AuthError(EbayError):
     """Ключ недійсний / прострочений — треба «ebay вхід» ще раз."""
 
 
+class MaybePublished(EbayError):
+    """17.12: останній крок (Add) відправлено, а відповідь незрозуміла — оголошення могло з'явитися."""
+
+
 def _basic(app_id: str, cert_id: str) -> str:
     return "Basic " + base64.b64encode(f"{app_id}:{cert_id}".encode()).decode()
 
@@ -348,7 +352,12 @@ def verify_and_add(kind: str, tx: dict, prices: dict, pics: list[str], sku: str,
                 e2, _ = problems(r2)
                 res["variants"][label] = None if e2 else listing_fee(r2)
         return res
-    root = trading("AddFixedPriceItem", body, token, post)
+    try:
+        root = trading("AddFixedPriceItem", body, token, post)
+    except AuthError:
+        raise
+    except Exception as e:   # не XML / обрив зв'язку — невідомо, чи eBay встиг опублікувати
+        raise MaybePublished(str(e) or e.__class__.__name__)
     errs, warns2 = problems(root)
     res.update(ok=not errs and bool(root.findtext(NS + "ItemID")), errors=errs, warnings=warns + warns2,
                item_id=root.findtext(NS + "ItemID"), fee=listing_fee(root) or res["fee"], fees=fee_parts(root) or res["fees"])
