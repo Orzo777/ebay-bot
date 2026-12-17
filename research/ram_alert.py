@@ -32,32 +32,38 @@ from ram_parse import NOT_SERVER, SERVER_DESC, parse_title, snap
 # пересилка, вага min(продано, 3)). Медіана за 30 днів; якщо за останні 14 днів вона зсунулась на ≥ 5% при ≥ 12 продажах —
 # свіжіші 14 днів (ринок росте: DDR5 SO-DIMM 2×32 і DDR4 SO-DIMM 32 ГБ). Розкладку беремо лише явну («2x16», K2, CT2K,
 # номер одиночної планки) — «32GB DDR5» без розкладки змішував одиночні планки з наборами і занижував ціну наборів.
-TERAPEAK_DATE, TERAPEAK_EVERY = "2026-10-11", 14   # дата заміру нижче; тижневий звіт нагадує, коли мине 14 днів
+# 17.12.2026 (користувач: «ціни на ноутбучну завищені»): реальні продажі eBay.de, сторінка «Verkauft», вживані, 3 435 розпізнано;
+# 30 днів, з пересилкою, БЕЗ «Preisvorschlag angenommen» (там eBay показує ціну до торгу — завищує). 2×48, 2×24, 4×16 DDR5,
+# 1×32 DIMM — 60–90 днів (мало продажів). DDR5 SO-DIMM 2×16: бот 317–362 при реальних 296–308 — поправку тягнули самі
+# ціни оголошень (+23%); тепер вона вгору не більше +10% від заміру (price_refresh.HI).
+TERAPEAK_DATE, TERAPEAK_EVERY = "2026-12-17", 14   # дата заміру нижче; тижневий звіт нагадує, коли мине 14 днів
 REAL_BASE = {
-    ("ddr5", "udimm", False, 32, 2): dict(p25=328, med=372, st=19, period=30, name="DDR5 UDIMM 32 ГБ (2×16) кіт"),
-    ("ddr5", "udimm", False, 64, 2): dict(p25=617, med=688, st=9, period=30, name="DDR5 UDIMM 64 ГБ (2×32) кіт"),
-    ("ddr5", "udimm", False, 16, 1): dict(p25=146, med=165, st=6, period=14, name="DDR5 UDIMM 16 ГБ (одна планка)"),
-    ("ddr5", "udimm", False, 32, 1): dict(p25=229, med=285, st=15, period=30, name="DDR5 UDIMM 32 ГБ (одна планка)"),
-    ("ddr5", "sodimm", False, 32, 2): dict(p25=258, med=294, st=8, period=14, name="DDR5 SO-DIMM 32 ГБ (2×16) кіт"),
-    ("ddr5", "sodimm", False, 64, 2): dict(p25=529, med=611, st=10, period=30, name="DDR5 SO-DIMM 64 ГБ (2×32) кіт"),
-    ("ddr5", "sodimm", False, 32, 1): dict(p25=258, med=277, st=16, period=30, name="DDR5 SO-DIMM 32 ГБ"),
-    ("ddr5", "sodimm", False, 16, 1): dict(p25=129, med=153, st=18, period=30, name="DDR5 SO-DIMM 16 ГБ"),
+    ("ddr5", "udimm", False, 32, 2): dict(p25=391, med=436, st=19, period=30, name="DDR5 UDIMM 32 ГБ (2×16) кіт"),
+    ("ddr5", "udimm", False, 64, 2): dict(p25=689, med=799, st=9, period=30, name="DDR5 UDIMM 64 ГБ (2×32) кіт"),
+    ("ddr5", "udimm", False, 16, 1): dict(p25=180, med=197, st=6, period=14, name="DDR5 UDIMM 16 ГБ (одна планка)"),
+    ("ddr5", "udimm", False, 32, 1): dict(p25=309, med=361, st=15, period=30, name="DDR5 UDIMM 32 ГБ (одна планка)"),
+    ("ddr5", "sodimm", False, 32, 2): dict(p25=296, med=308, st=8, period=14, name="DDR5 SO-DIMM 32 ГБ (2×16) кіт"),
+    ("ddr5", "sodimm", False, 64, 2): dict(p25=587, med=614, st=10, period=30, name="DDR5 SO-DIMM 64 ГБ (2×32) кіт"),
+    ("ddr5", "sodimm", False, 32, 1): dict(p25=287, med=307, st=16, period=30, name="DDR5 SO-DIMM 32 ГБ"),
+    ("ddr5", "sodimm", False, 16, 1): dict(p25=154, med=174, st=18, period=30, name="DDR5 SO-DIMM 16 ГБ"),
     # 31.10 (користувач: «ноутбучна пам'ять — такий самий напрям, як ПК, розширити й вирівняти»): реальні продажі eBay.de
     # (вживані, сторінка «Verkauft», 1 489 назв, класифікатор бота): 2×8 — 105 продажів за ~80 дн., 2×48 — 24 за ~57 дн.
     # Раніше обидва — «цей тип не купуємо»; на KA 31.10 пропустили «Samsung 2×8 DDR5 SO-DIMM» за 49 €.
-    ("ddr5", "sodimm", False, 16, 2): dict(p25=106, med=126, st=38, period=30, name="DDR5 SO-DIMM 16 ГБ (2×8) кіт"),
-    ("ddr5", "sodimm", False, 96, 2): dict(p25=863, med=1042, st=12, period=30, name="DDR5 SO-DIMM 96 ГБ (2×48) кіт"),
-    ("ddr5", "udimm", False, 48, 2): dict(p25=462, med=474, st=9, period=30, name="DDR5 UDIMM 48 ГБ (2×24) кіт"),
-    ("ddr5", "udimm", False, 16, 2): dict(p25=193, med=209, st=10, period=30, name="DDR5 UDIMM 16 ГБ (2×8) кіт"),
-    ("ddr5", "udimm", False, 64, 4): dict(p25=614, med=661, st=3, period=30, name="DDR5 UDIMM 64 ГБ (4×16) кіт"),
-    ("ddr4", "sodimm", False, 32, 2): dict(p25=106, med=124, st=15, period=30, name="DDR4 SO-DIMM 32 ГБ (2×16) кіт"),
-    ("ddr4", "udimm", False, 32, 2): dict(p25=143, med=169, st=30, period=30, name="DDR4 UDIMM 32 ГБ (2×16) кіт"),
-    ("ddr4", "udimm", False, 64, 2): dict(p25=300, med=357, st=6, period=30, name="DDR4 UDIMM 64 ГБ (2×32) кіт"),
+    ("ddr5", "sodimm", False, 16, 2): dict(p25=125, med=131, st=38, period=30, name="DDR5 SO-DIMM 16 ГБ (2×8) кіт"),
+    ("ddr5", "sodimm", False, 96, 2): dict(p25=1110, med=1199, st=12, period=30, name="DDR5 SO-DIMM 96 ГБ (2×48) кіт"),
+    ("ddr5", "udimm", False, 48, 2): dict(p25=542, med=607, st=9, period=30, name="DDR5 UDIMM 48 ГБ (2×24) кіт"),
+    ("ddr5", "udimm", False, 16, 2): dict(p25=190, med=207, st=10, period=30, name="DDR5 UDIMM 16 ГБ (2×8) кіт"),
+    ("ddr5", "udimm", False, 64, 4): dict(p25=612, med=685, st=3, period=30, name="DDR5 UDIMM 64 ГБ (4×16) кіт"),
+    ("ddr4", "sodimm", False, 32, 2): dict(p25=119, med=134, st=15, period=30, name="DDR4 SO-DIMM 32 ГБ (2×16) кіт"),
+    ("ddr4", "udimm", False, 32, 2): dict(p25=156, med=183, st=30, period=30, name="DDR4 UDIMM 32 ГБ (2×16) кіт"),
+    ("ddr4", "udimm", False, 64, 2): dict(p25=356, med=411, st=6, period=30, name="DDR4 UDIMM 64 ГБ (2×32) кіт"),
     # 4 планки — свій ринок, а не «дві пари»: 4×16 DDR4 продається за 260 €, а як дві пари бот рахував ~338 € (завищено)
-    ("ddr4", "udimm", False, 64, 4): dict(p25=214, med=260, st=6, period=30, name="DDR4 UDIMM 64 ГБ (4×16) кіт"),
-    ("ddr4", "sodimm", False, 32, 1): dict(p25=137, med=161, st=15, period=14, name="DDR4 SO-DIMM 32 ГБ"),
-    ("ddr4", "sodimm", False, 64, 2): dict(p25=244, med=276, st=5, period=30, name="DDR4 SO-DIMM 64 ГБ (2×32) кіт"),
+    ("ddr4", "udimm", False, 64, 4): dict(p25=265, med=311, st=6, period=30, name="DDR4 UDIMM 64 ГБ (4×16) кіт"),
+    ("ddr4", "sodimm", False, 32, 1): dict(p25=149, med=154, st=15, period=14, name="DDR4 SO-DIMM 32 ГБ"),
+    ("ddr4", "sodimm", False, 64, 2): dict(p25=297, med=315, st=5, period=30, name="DDR4 SO-DIMM 64 ГБ (2×32) кіт"),
 }
+if os.getenv("RAM_PRICES_OFF") == "1":   # лише тести: незмінні ціни жовтня
+    from frozen_prices import REAL_BASE
 
 
 def _with_refresh(base: dict) -> dict:
@@ -275,22 +281,24 @@ def caps_from(net: float) -> tuple[float, float, float]:
 BRANDED = re.compile(r"corsair|g\.?\s?skill|kingston\s*fury|hyperx|ballistix|teamgroup|t-force|patriot|viper|vengeance|trident|"
                      r"ripjaws|fury\s*beast|fury\s*renegade|dominator|lexar\s*ares|adata\s*xpg|xpg\s*lancer|flare\s*x|aegis|crucial\s*pro|"
                      r"predator\s*pallas|\bpallas\b", re.I)
-SEG_PRICES = {
-    ("ddr5", "udimm", False, 32, 2): {"brand": (350, 383), "oem": (256, 283), "brand_fast": (361, 393), "brand_slow": (311, 326),
-                                      "oem_slow": (256, 280)},
-    ("ddr5", "udimm", False, 64, 2): {"brand": (622, 696), "oem": (480, 511), "brand_fast": (687, 723), "brand_slow": (517, 614)},
-    ("ddr5", "udimm", False, 16, 2): {"brand": (200, 219), "oem": (169, 179), "brand_fast": (219, 236), "brand_slow": (193, 209)},
-    ("ddr5", "udimm", False, 64, 4): {"brand": (661, 666)},
-    ("ddr5", "sodimm", False, 32, 2): {"oem": (258, 293)},
-    ("ddr4", "udimm", False, 32, 2): {"brand": (157, 178), "oem": (98, 109), "brand_fast": (158, 179), "brand_slow": (122, 174),
-                                      "oem_fast": (98, 110), "oem_slow": (99, 108)},
-    ("ddr4", "udimm", False, 64, 2): {"brand": (314, 370), "oem": (230, 289), "brand_fast": (336, 377), "oem_fast": (233, 289),
-                                      "oem_slow": (230, 260)},
-    ("ddr4", "udimm", False, 64, 4): {"brand": (256, 284), "oem": (171, 185), "brand_fast": (278, 317), "brand_slow": (214, 232)},
-    ("ddr4", "sodimm", False, 32, 1): {"oem_fast": (141, 161), "oem_slow": (108, 119)},
-    ("ddr4", "sodimm", False, 32, 2): {"brand": (118, 143), "oem": (103, 121), "oem_fast": (102, 122), "oem_slow": (103, 110)},
-    ("ddr4", "sodimm", False, 64, 2): {"oem": (238, 276), "oem_fast": (253, 299)},
+SEG_PRICES = {   # 17.12.2026 — той самий замір, що й REAL_BASE
+    ("ddr5", "udimm", False, 32, 2): {"brand": (400, 449), "oem": (346, 396), "brand_fast": (412, 452), "brand_slow": (356, 378),
+                                      "oem_fast": (407, 438), "oem_slow": (314, 350)},
+    ("ddr5", "udimm", False, 64, 2): {"brand": (715, 807), "oem": (573, 639), "brand_fast": (756, 850), "brand_slow": (655, 698)},
+    ("ddr5", "udimm", False, 16, 2): {"brand": (216, 230), "oem": (180, 192), "oem_slow": (178, 190)},
+    ("ddr5", "sodimm", False, 32, 2): {"oem": (291, 306)},
+    ("ddr5", "sodimm", False, 64, 2): {"brand": (589, 600), "oem": (528, 626)},
+    ("ddr4", "udimm", False, 32, 2): {"brand": (170, 187), "oem": (123, 136), "brand_fast": (176, 190), "brand_slow": (148, 156),
+                                      "oem_fast": (148, 171), "oem_slow": (117, 130)},
+    ("ddr4", "udimm", False, 64, 2): {"brand": (395, 426), "oem": (300, 333), "brand_fast": (396, 426), "oem_fast": (294, 334)},
+    ("ddr4", "udimm", False, 64, 4): {"brand": (298, 330), "oem": (235, 250), "brand_fast": (311, 362), "brand_slow": (265, 299)},
+    ("ddr4", "sodimm", False, 32, 1): {"oem_fast": (149, 155), "oem_slow": (146, 148)},
+    ("ddr4", "sodimm", False, 32, 2): {"brand": (129, 136), "oem": (116, 132), "brand_fast": (138, 148), "brand_slow": (129, 130),
+                                       "oem_fast": (124, 137), "oem_slow": (116, 129)},
+    ("ddr4", "sodimm", False, 64, 2): {"brand": (317, 330), "oem": (294, 311), "oem_fast": (301, 312), "oem_slow": (294, 309)},
 }
+if os.getenv("RAM_PRICES_OFF") == "1":
+    from frozen_prices import SEG_PRICES
 SEGMENT = {k: {c: (v[0] / REAL_BASE[k]["p25"], v[1] / REAL_BASE[k]["med"]) for c, v in cells.items()}
            for k, cells in SEG_PRICES.items()}
 FAST_FROM, SLOW_TO = {"ddr5": 6000, "ddr4": 2933}, {"ddr5": 5600, "ddr4": 2666}

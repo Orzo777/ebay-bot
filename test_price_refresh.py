@@ -46,12 +46,30 @@ class TestNextRatio(unittest.TestCase):
         self.assertAlmostEqual(next_ratio(1.0, 100, 93, 20), 0.93)
 
     def test_global_bounds(self):
-        self.assertAlmostEqual(next_ratio(1.75, 100, 500, 20), 1.8)
+        self.assertAlmostEqual(next_ratio(1.08, 100, 500, 20), 1.10)   # 17.12: вгору не більше +10% від заміру
         self.assertAlmostEqual(next_ratio(0.62, 100, 10, 20), 0.6)
 
     def test_too_few_sellers_keeps_ratio(self):
         self.assertEqual(next_ratio(1.07, 100, 200, MIN_SELLERS - 1), 1.07)
         self.assertEqual(next_ratio(1.07, None, 200, 30), 1.07)
+
+
+class TestLiveBase(unittest.TestCase):
+    """17.12: ціни в коді (без RAM_PRICES_OFF) — узгоджені між собою; ноутбучна DDR5 2×16 не дорожча за реальні продажі +10%."""
+    def test_live_tables(self):
+        import subprocess
+        code = ("import sys; sys.path[:0]=['.','research']\n"
+                "import ram_alert as r, console_alert as c\n"
+                "assert all(v['p25'] <= v['med'] for v in r.REAL_BASE.values())\n"
+                "assert all(a <= b for s in r.SEG_PRICES.values() for a, b in s.values())\n"
+                "assert set(r.SEG_PRICES) <= set(r.REAL_BASE)\n"
+                "assert all(a < b for a, b in c.CONSOLE_BASE.values())\n"
+                "print(r.evaluate('SK Hynix 32GB Kit 2x16GB DDR5 5600 SODIMM', 249)['median_sale'])")
+        env = {k: v for k, v in os.environ.items() if k != "RAM_PRICES_OFF"}
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env,
+                             cwd=os.path.dirname(os.path.abspath(__file__)))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertLessEqual(float(out.stdout.split()[-1]), 308 * 1.11)
 
 
 class TestSegTops(unittest.TestCase):
