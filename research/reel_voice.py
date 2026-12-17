@@ -69,7 +69,7 @@ def heard(key, got):
         f.setnchannels(1); f.setsampwidth(2); f.setframerate(got[0]); f.writeframes(got[1])
     body = {"contents": [{"parts": [{"text": "Transkribiere wortgenau, nur den Text."},
                                     {"inlineData": {"mimeType": "audio/wav", "data": base64.b64encode(buf.getvalue()).decode()}}]}]}
-    r = requests.post(f"{BASE}/{os.environ.get('REEL_CHECK_MODEL', 'gemini-2.5-flash-lite')}:generateContent",
+    r = requests.post(f"{BASE}/{os.environ.get('REEL_CHECK_MODEL', 'gemini-flash-lite-latest')}:generateContent",
                       headers={"x-goog-api-key": key}, json=body, timeout=60)
     if r.status_code != 200:
         return f"(check HTTP {r.status_code})"
