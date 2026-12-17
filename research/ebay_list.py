@@ -3,7 +3,7 @@
 Потік: «ebay вхід» у боті → посилання на сторінку дозволу eBay → користувач входить і тисне «Agree» →
 адресу сторінки, куди eBay перекинув (з ?code=…), вставляє в бот → тут код міняємо на ключ (refresh token, 18 міс.),
 ключ шифровано повертаємо в Apps Script (Script Properties) — у GitHub і в журналах його немає.
-Далі кнопка «🚀 Виставити» на картці «продати N»: фото з обліку → eBay (UploadSiteHostedPictures) →
+Далі кнопка «🚀 Виставити» на картці «продати N»: фото з обліку → eBay (Media API) →
 VerifyAddFixedPriceItem (помилки — у бот, нічого не публікуємо) → AddFixedPriceItem → посилання + «Виставлено» в обліку.
 Trading API (XML): доставка й повернення задаються прямо в оголошенні, без окремих «Rahmenbedingungen».
 Мережа — лише через переданий post (у тестах — заглушка).
@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, unquote, urlencode, urlparse
 AUTH_URL = "https://auth.ebay.com/oauth2/authorize"
 TOKEN_URL = "https://api.ebay.com/identity/v1/oauth2/token"
 TRADING_URL = "https://api.ebay.com/ws/api.dll"
+MEDIA_URL = "https://apim.ebay.com/commerce/media/v1_beta/image/create_image_from_file"
 SCOPES = ["https://api.ebay.com/oauth/api_scope", "https://api.ebay.com/oauth/api_scope/sell.inventory",
           "https://api.ebay.com/oauth/api_scope/sell.account", "https://api.ebay.com/oauth/api_scope/sell.fulfillment"]
 # 31.10: фактичні витрати по продажах (етикетка, реклама) — research/finances.py. У дозвіл («ebay вхід») — разом з
@@ -131,16 +132,23 @@ def trading(call: str, body: str, token: str, post) -> ET.Element:
 
 
 def upload_picture(data: bytes, name: str, token: str, post) -> str:
-    xml = _request("UploadSiteHostedPictures", f"<PictureName>{html.escape(name)}</PictureName><PictureSet>Supersize</PictureSet>")
-    files = [("XML Payload", (None, xml, "text/xml")), ("image", (name + ".jpg", data, "application/octet-stream"))]
-    root = _parse(post(TRADING_URL, headers=_headers("UploadSiteHostedPictures", token), files=files, timeout=60))
-    url = root.findtext(f"{NS}SiteHostedPictureDetails/{NS}FullURL")
-    if not url:
-        errs, _ = problems(root)
-        if _token_problem(errs):
-            raise AuthError("; ".join(errs))
-        raise EbayError("фото не прийнято: " + ("; ".join(errs) or "без пояснення"))
-    return url
+    """Фото → сховище eBay, повертає посилання для PictureURL. 17.12: старий UploadSiteHostedPictures eBay вимкнув
+    (оголошено на 30.09.2026, з 17.12 — 404 на кожне фото) → Media API createImageFromFile; дозвіл той самий (sell.inventory)."""
+    png, webp = data[:4] == b"\x89PNG", data[8:12] == b"WEBP"
+    ext, mime = ("png", "image/png") if png else ("webp", "image/webp") if webp else ("jpg", "image/jpeg")
+    r = post(MEDIA_URL, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+             files={"image": (f"{name}.{ext}", data, mime)}, timeout=60)
+    try:
+        js = r.json() or {}
+    except ValueError:
+        js = {}
+    if r.status_code in (200, 201) and js.get("imageUrl"):
+        return js["imageUrl"]
+    e = (js.get("errors") or [{}])[0]
+    msg = e.get("longMessage") or e.get("message") or f"HTTP {r.status_code}"
+    if r.status_code == 401:
+        raise AuthError(msg)
+    raise EbayError("фото не прийнято: " + str(msg)[:200])
 
 
 def is_image(data: bytes) -> bool:
