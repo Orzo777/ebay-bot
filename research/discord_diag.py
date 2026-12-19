@@ -25,6 +25,9 @@ for g in get("/users/@me/guilds") or []:
     roles = {r["id"]: r for r in get(f"/guilds/{g['id']}/roles") or []}
     print("  roles:", [(roles.get(r, {}).get("name"), roles.get(r, {}).get("permissions")) for r in member.get("roles", [])])
     for c in get(f"/guilds/{g['id']}/channels") or []:
+        if c.get("type") in (0, 5):
+            for m in get(f"/channels/{c['id']}/messages?limit=4") or []:
+                print(f"   [{c['name']}] {m['timestamp'][:16]} {m['author'].get('username')} webhook={bool(m.get('webhook_id'))} flags={m.get('flags')}")
         if c.get("name") in ("deals-de", "wunschliste"):
             print(f"  #{c['name']} type={c['type']} overwrites={[(o['id'], o['type'], o['allow'], o['deny']) for o in c.get('permission_overwrites', [])]}")
             if c["name"] == "deals-de":
