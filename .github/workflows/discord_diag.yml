@@ -1,0 +1,23 @@
+name: discord-diag
+
+# 19.12.2026: why crossposting #deals-de returns 403 (research/discord_diag.py). Manual only.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          PYTHONIOENCODING: utf-8
+        run: python research/discord_diag.py
