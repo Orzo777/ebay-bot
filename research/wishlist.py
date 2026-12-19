@@ -138,14 +138,15 @@ def _req(method: str, path: str, **kw):
     return None
 
 
-def find_channel(state: dict) -> str | None:
-    """ID каналу #wunschliste на нашому сервері (раз знайшли — пам'ятаємо)."""
-    if state.get("wish_ch"):
-        return state["wish_ch"]
+def find_channel(state: dict, name: str = CHANNEL_NAME, key: str = "wish_ch") -> str | None:
+    """ID текстового каналу за назвою на нашому сервері (раз знайшли — пам'ятаємо в state[key])."""
+    if state.get(key):
+        return state[key]
     for g in _req("GET", "/users/@me/guilds") or []:
+        state["guild"] = g["id"]
         for c in _req("GET", f"/guilds/{g['id']}/channels") or []:
-            if c.get("type") == 0 and CHANNEL_NAME in str(c.get("name") or ""):
-                state["wish_ch"] = c["id"]
+            if c.get("type") == 0 and name in str(c.get("name") or ""):
+                state[key] = c["id"]
                 return c["id"]
     return None
 
@@ -190,3 +191,80 @@ def notify(state: dict, model: str, cost: float, url: str, iid: str) -> int:
     if uids and cid and os.getenv("DISCORD_BOT_TOKEN"):
         send(cid, ping_text(uids, model, cost, url), uids=uids)
     return len(uids)
+
+
+# ------------------------------------------------------------------------------------------------ зведення для власника (19.12)
+# Користувач: «роби зведену в moderator-only». Раз на добу о 21:00 за Берліном — лише для нього (канал модераторів):
+# учасники, побажання, що просили, а ми не скануємо, питання в #chat без відповіді, угоди за добу. Бот ні з ким не говорить.
+DIGEST_HOUR = 21
+MOD_CHANNEL, CHAT_CHANNEL = "moderator-only", "chat"
+
+
+def open_questions(msgs: list[dict], owner: str | None, now: datetime) -> list[dict]:
+    """Питання людей у #chat за добу, після яких ніхто інший (не бот) не написав."""
+    cut = now - timedelta(hours=24)
+    ms = sorted((m for m in msgs if not (m.get("author") or {}).get("bot")), key=lambda m: int(m["id"]))
+    out = []
+    for i, m in enumerate(ms):
+        uid = str((m.get("author") or {}).get("id") or "")
+        if uid == owner or "?" not in str(m.get("content") or ""):
+            continue
+        try:
+            at = datetime.fromisoformat(str(m.get("timestamp")).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if at < cut:
+            continue
+        if any(str((x.get("author") or {}).get("id")) != uid for x in ms[i + 1:]):
+            continue
+        out.append(m)
+    return out
+
+
+def digest_text(state: dict, now: datetime, members: int | None, questions: list[dict], guild: str | None, chat: str | None) -> str:
+    cut = (now - timedelta(hours=24)).isoformat()
+    loc = now.astimezone(deal_channel._BERLIN)
+    lines = [f"📋 **Зведення за добу ({loc:%d.%m})**"]
+    if members is not None:
+        prev = state.get("dg_members")
+        lines.append(f"👥 Учасників: {members}" + (f" ({members - prev:+d})" if prev is not None else ""))
+        state["dg_members"] = members
+    ws = list((state.get("wishes") or {}).values())
+    new = [w for w in ws if w["at"] >= cut]
+    if ws:
+        cnt: dict[str, int] = {}
+        for w in ws:
+            cnt[w["model"]] = cnt.get(w["model"], 0) + 1
+        top = ", ".join(f"{m} ×{n}" if n > 1 else m for m, n in sorted(cnt.items(), key=lambda x: -x[1])[:6])
+        lines.append(f"📝 Побажання: нових {len(new)}, усього {len(ws)} — {top}")
+    else:
+        lines.append("📝 Побажань поки немає")
+    unk = [u["text"] for u in state.get("wish_unknown") or [] if u["at"] >= cut]
+    if unk:
+        lines.append("🤷 Просили, але не скануємо: " + "; ".join(f"«{t[:50]}»" for t in unk[:8]))
+    posts = [p for p in (state.get("ch_posted") or {}).values() if p["at"] >= cut]
+    if posts:
+        lines.append(f"🔥 Угод за добу: {len(posts)}, розібрали {sum(1 for p in posts if p.get('gone'))}")
+    if questions:
+        lines.append("💬 Питання в #chat без відповіді:")
+        for m in questions[:5]:
+            link = f" https://discord.com/channels/{guild}/{chat}/{m['id']}" if guild and chat else ""
+            lines.append(f"• {(m.get('author') or {}).get('username')}: «{str(m.get('content'))[:120]}»{link}")
+    return "\n".join(lines)
+
+
+def digest_due(state: dict, now: datetime) -> bool:
+    """Раз на добу після DIGEST_HOUR за Берліном — зведення в #moderator-only. → True, якщо надіслано."""
+    loc = now.astimezone(deal_channel._BERLIN)
+    if loc.hour < DIGEST_HOUR or state.get("dg_day") == loc.date().isoformat() or not os.getenv("DISCORD_BOT_TOKEN"):
+        return False
+    state["dg_day"] = loc.date().isoformat()   # одна спроба на добу: немає прав — не смітимо помилками щохвилини
+    mod = find_channel(state, MOD_CHANNEL, "mod_ch")
+    if not mod:
+        return False
+    guild = state.get("guild")
+    g = _req("GET", f"/guilds/{guild}", params={"with_counts": "true"}) if guild else None
+    chat = find_channel(state, CHAT_CHANNEL, "chat_ch")
+    msgs = (_req("GET", f"/channels/{chat}/messages", params={"limit": 100}) or []) if chat else []
+    qs = open_questions(msgs, str((g or {}).get("owner_id") or ""), now)
+    return bool(send(mod, digest_text(state, now, (g or {}).get("approximate_member_count"), qs, guild, chat)))

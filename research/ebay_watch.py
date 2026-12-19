@@ -935,6 +935,8 @@ def channel_round(client, state: dict, now: datetime, chat: str):
             n = wishlist.round_(state, [e[0] for e in deal_channel.models(shortage_watch.WATCH)], now)
             if n:
                 print(f"   [wunschliste] відповідей: {n}")
+            if wishlist.digest_due(state, now):   # 19.12: раз на добу — зведення власнику в #moderator-only
+                print("   [wunschliste] зведення в #moderator-only")
         except Exception as ex:
             print(f"   [wunschliste] {ex.__class__.__name__}")
     try:

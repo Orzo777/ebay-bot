@@ -115,5 +115,38 @@ class RoundTest(unittest.TestCase):
         self.assertEqual(posts[1][2]["json"]["allowed_mentions"]["parse"], [])            # без @everyone
 
 
+def chat_msg(mid, uid, text, hours_ago=1, bot=False):
+    t = (NOW - timedelta(hours=hours_ago)).isoformat().replace("+00:00", "Z")
+    return {"id": str(mid), "content": text, "timestamp": t, "author": {"id": uid, "username": f"u{uid}", "bot": bot}}
+
+
+class DigestTest(unittest.TestCase):
+    def test_open_questions(self):
+        msgs = [chat_msg(1, "a", "Lohnt sich die 4070?", 3), chat_msg(2, "b", "ja klar", 2),     # відповіли
+                chat_msg(3, "c", "Wann kommen PS5 Deals?", 1), chat_msg(4, "bot", "x?", 0.5, bot=True),   # бот — не відповідь
+                chat_msg(0, "owner", "Fragen?", 5), chat_msg(0, "d", "Alt?", 30)]
+        self.assertEqual([m["id"] for m in wl.open_questions(msgs, "owner", NOW)], ["3"])
+
+    def test_text(self):
+        st = {"dg_members": 4, "ch_posted": {"i": {"at": NOW.isoformat(), "gone": True}}}
+        wl.handle(st, msg("RTX 4070 bis 400"), NAMES, NOW)
+        wl.handle(st, msg("iPhone 15", mid="2"), NAMES, NOW)
+        t = wl.digest_text(st, NOW, 6, [chat_msg(3, "c", "Wann PS5?")], "g", "c")
+        for s in ("Учасників: 6 (+2)", "нових 1, усього 1", "RTX 4070", "«iPhone 15»", "Угод за добу: 1, розібрали 1",
+                  "Wann PS5?", "discord.com/channels/g/c/3"):
+            self.assertIn(s, t)
+        self.assertEqual(st["dg_members"], 6)
+
+    def test_due_once_a_day_after_21(self):
+        st = {"mod_ch": "m", "guild": "g", "chat_ch": "c"}
+        evening = datetime(2026, 12, 19, 20, 30, tzinfo=timezone.utc)   # 21:30 у Берліні
+        with mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "x"}), \
+                mock.patch.object(wl, "_req", return_value={}), mock.patch.object(wl, "send", return_value="1") as s:
+            self.assertFalse(wl.digest_due(st, NOW))                       # 13:00 — рано
+            self.assertTrue(wl.digest_due(st, evening))
+            self.assertFalse(wl.digest_due(st, evening + timedelta(minutes=5)))   # уже було сьогодні
+        self.assertEqual(s.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
