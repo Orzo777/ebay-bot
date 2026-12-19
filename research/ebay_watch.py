@@ -32,6 +32,7 @@ from ka_listing_check import _CONTACT, _PAYMENT
 import backup_mail
 import deal_channel
 import health
+import wishlist
 from photo_check import STATS as PHOTO_STATS
 from photo_check import ebay_images, photo_line
 from ram_alert import (_DESC_UNTESTED, PICKUP_COST, SEND_VERDICTS, _questions, cheap_headline, too_cheap, _speed_label, broken_reason, desc_facts,
@@ -922,6 +923,20 @@ def channel_round(client, state: dict, now: datetime, chat: str):
         p = state["ch_posted"][iid]
         if hook_de:
             p["d"] = deal_channel.discord_send(hook_de, deal_channel.discord_payload(p["text"], "deal", p["url"], p.get("img")))
+        try:   # 19.12: пінг тим, хто чекав цю модель у #wunschliste
+            k = wishlist.notify(state, p.get("name") or "", p.get("cost") or 0, p["url"], iid)
+            if k:
+                print(f"   [wunschliste] пінг: {k}")
+        except Exception as ex:
+            print(f"   [wunschliste] {ex.__class__.__name__}")
+    if due(state, "wish_at", wishlist.CHECK_EVERY, now):   # 19.12: читаємо #wunschliste (лише Discord, без eBay-запитів)
+        try:
+            import shortage_watch
+            n = wishlist.round_(state, [e[0] for e in deal_channel.models(shortage_watch.WATCH)], now)
+            if n:
+                print(f"   [wunschliste] відповідей: {n}")
+        except Exception as ex:
+            print(f"   [wunschliste] {ex.__class__.__name__}")
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ram_prices.json"), encoding="utf-8") as fh:
             hist = (json.load(fh).get("shortage") or {}).get("hist") or {}

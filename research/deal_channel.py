@@ -233,7 +233,8 @@ def publish_due(state: dict, now: datetime, send, check=None) -> str | None:
             return None
         state.setdefault("ch_posted", {})[iid] = {"m": mid, "at": now.isoformat(), "text": e["text"], "url": e["url"],
                                                   "created": e.get("created"), "disc": e.get("disc"), "img": e.get("img"),
-                                                  "v": CHECK_V}
+                                                  "v": CHECK_V, "name": e.get("name"),   # 19.12: для #wunschliste
+                                                  "cost": float((e.get("lst") or {}).get("price") or 0) + float((e.get("lst") or {}).get("ship") or 0)}
         state["ch_last"] = now.isoformat()
         return iid
     return None
