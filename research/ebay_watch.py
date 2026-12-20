@@ -33,6 +33,7 @@ import backup_mail
 import deal_channel
 import health
 import wishlist
+import discord_extras
 from photo_check import STATS as PHOTO_STATS
 from photo_check import ebay_images, photo_line
 from ram_alert import (_DESC_UNTESTED, PICKUP_COST, SEND_VERDICTS, _questions, cheap_headline, too_cheap, _speed_label, broken_reason, desc_facts,
@@ -923,6 +924,12 @@ def channel_round(client, state: dict, now: datetime, chat: str):
         p = state["ch_posted"][iid]
         if hook_de:
             p["d"] = deal_channel.discord_send(hook_de, deal_channel.discord_payload(p["text"], "deal", p["url"], p.get("img")))
+        try:   # 20.12: пінг ролі категорії (окремим повідомленням — щоб не потрапило на сервери-підписники)
+            if p.get("d") and discord_extras.ping_deal(state, wishlist.find_channel(state, "deals-de", "deals_ch"),
+                                                       p.get("name") or "", p.get("cost") or 0, now):
+                print("   [discord] пінг ролі")
+        except Exception as ex:
+            print(f"   [discord] роль: {ex.__class__.__name__}")
         try:   # 19.12: пінг тим, хто чекав цю модель у #wunschliste
             k = wishlist.notify(state, p.get("name") or "", p.get("cost") or 0, p["url"], iid)
             if k:
@@ -937,6 +944,12 @@ def channel_round(client, state: dict, now: datetime, chat: str):
                 print(f"   [wunschliste] відповідей: {n}")
             if wishlist.digest_due(state, now):   # 19.12: раз на добу — зведення власнику в #moderator-only
                 print("   [wunschliste] зведення в #moderator-only")
+        except Exception as ex:
+            print(f"   [wunschliste] {ex.__class__.__name__}")
+    if os.getenv("DISCORD_BOT_TOKEN") and due(state, "dx_bump_at", 600, now):   # 20.12: нагадування про /bump
+        try:
+            if discord_extras.bump_round(state, now):
+                print("   [discord] нагадав про bump")
         except Exception as ex:
             print(f"   [wunschliste] {ex.__class__.__name__}")
     try:

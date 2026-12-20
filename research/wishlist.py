@@ -145,7 +145,7 @@ def find_channel(state: dict, name: str = CHANNEL_NAME, key: str = "wish_ch") ->
     for g in _req("GET", "/users/@me/guilds") or []:
         state["guild"] = g["id"]
         for c in _req("GET", f"/guilds/{g['id']}/channels") or []:
-            if c.get("type") == 0 and name in str(c.get("name") or ""):
+            if c.get("type") in (0, 5) and name in str(c.get("name") or ""):   # 5 — канал оголошень (#deals-de)
                 state[key] = c["id"]
                 return c["id"]
     return None
