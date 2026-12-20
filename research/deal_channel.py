@@ -564,19 +564,23 @@ missing parts, loose port. Normal light signs of use are fine. Read the descript
 AI_PER_DAY = 40                  # запитів до Gemini від каналу на добу; решта — для оперативки
 
 
-def ai_pause(state: dict | None, now: datetime, minutes: int = 60):
-    """Gemini не відповів каналу — канал мовчить годину: можливо, закінчується ліміт, він потрібен оперативці."""
+RAM_FAIL_RUN = 3                 # 20.12: стільки збоїв Gemini поспіль в оперативки — тоді канал Gemini не чіпає
+
+
+def ai_pause(state: dict | None, now: datetime, minutes: int = 20):
+    """Gemini не відповів каналу — канал чекає 20 хв (було 60: лот у черзі живе лише 2 год, і свіжа угода пропадала)."""
     if state is not None:
         state["ch_ai_off"] = (now + timedelta(minutes=minutes)).isoformat()
 
 
 def ai_allowed(state: dict | None, now: datetime) -> bool:
     """Добовий ліміт каналу на Gemini (рахує й цей запит). Пріоритет — оперативка (користувач 15.12): якщо в основного
-    бота за останні 2 год були збої Gemini або сам канал щойно не отримав відповіді — канал Gemini не чіпає."""
+    бота Gemini лежить (RAM_FAIL_RUN збоїв поспіль) або сам канал щойно не отримав відповіді — канал Gemini не чіпає."""
     if state is None:
         return True
-    import health
-    if state.get("ch_ai_off", "") > now.isoformat() or health.totals(state.get("stats"), 2, now).get("photo_fail"):
+    # 20.12 (користувач): раніше один випадковий 503 у фото-перевірці RAM вимикав канал на 2 год — так пропав Switch OLED −28%.
+    # Тепер — лише коли Gemini в оперативки справді лежить (RAM_FAIL_RUN збоїв поспіль без жодної успішної відповіді).
+    if state.get("ch_ai_off", "") > now.isoformat() or state.get("photo_fail_run", 0) >= RAM_FAIL_RUN:
         return False
     d, c = now.date().isoformat(), state.setdefault("ch_ai", {"d": "", "n": 0})
     if c["d"] != d:

@@ -265,12 +265,12 @@ class FullCheckTest(unittest.TestCase):
     def test_ram_first(self):
         """Користувач 15.12: оперативка завжди вище — канал мовчить, коли Gemini збоїть в основного бота або в каналу."""
         hour = NOW.strftime("%Y-%m-%dT%H")
-        self.assertFalse(dc.ai_allowed({"stats": {hour: {"photo_fail": 1}}}, NOW))
-        self.assertTrue(dc.ai_allowed({"stats": {hour: {"photo_ok": 5}}}, NOW))
+        self.assertFalse(dc.ai_allowed({"photo_fail_run": 3}, NOW))                   # Gemini в оперативки лежить
+        self.assertTrue(dc.ai_allowed({"photo_fail_run": 1, "stats": {hour: {"photo_fail": 1}}}, NOW))   # 20.12: один 503 — ні
         st = {}
         dc.ai_pause(st, NOW)
-        self.assertFalse(dc.ai_allowed(st, NOW + timedelta(minutes=59)))
-        self.assertTrue(dc.ai_allowed(st, NOW + timedelta(minutes=61)))
+        self.assertFalse(dc.ai_allowed(st, NOW + timedelta(minutes=19)))
+        self.assertTrue(dc.ai_allowed(st, NOW + timedelta(minutes=21)))
         import inspect
         import ebay_watch as ew
         src = inspect.getsource(ew.poll_once)
