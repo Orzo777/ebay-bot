@@ -888,7 +888,7 @@ def channel_allowed(client, state: dict, now: datetime) -> bool:
 def channel_round(client, state: dict, now: datetime, chat: str):
     hook_de, hook_info = os.getenv("DISCORD_WEBHOOK_DE", ""), os.getenv("DISCORD_WEBHOOK_INFO", "")
     send = deal_channel.sender(chat)
-    deal_channel.intro_due(state, send, deal_channel.pinner(chat))
+    deal_channel.intro_due(state, send, deal_channel.pinner(chat), deal_channel.editor(chat))
     deal_channel.subs_due(state, now, deal_channel.member_counter(chat))   # 14.12: раз на добу — для звітів
     for iid in deal_channel.outdated(state):   # 15.12: самоочищення — помилкові пости за новими правилами
         p = state["ch_posted"].pop(iid)

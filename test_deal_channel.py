@@ -112,6 +112,16 @@ class GoneTest(unittest.TestCase):
         self.assertIn("Konsolen", sent[0])
         self.assertNotIn("Arbeitsspeicher", sent[0])
 
+    def test_intro_link_change_edits_pinned_once(self):
+        st, calls = {"ch_intro": 7}, []
+        fail = lambda mid, text: calls.append(mid) or {"ok": False, "description": "Too Many Requests"}
+        good = lambda mid, text: calls.append((mid, dc.DISCORD in text)) or {"ok": True}
+        dc.intro_due(st, None, None, fail)
+        self.assertNotIn("ch_intro_link", st)          # не вийшло -> спробуємо ще
+        dc.intro_due(st, None, None, good)
+        dc.intro_due(st, None, None, good)
+        self.assertEqual(calls, [7, (7, True)])        # після успіху більше не чіпаємо
+
 
 if __name__ == "__main__":
     unittest.main()

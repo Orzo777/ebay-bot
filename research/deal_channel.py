@@ -348,7 +348,7 @@ def summary_line(s: dict | None, period: str = "за добу") -> str | None:
     return "📣 Tech Snipe: " + " · ".join(parts)
 
 
-DISCORD = "https://discord.gg/uuhGTYmd5G"   # безстрокове запрошення (16.12)
+DISCORD = "https://discord.gg/FZfxF558DY"   # безстрокове запрошення (23.12; старе uuhGTYmd5G видалено)
 INTRO = ("👋 <b>Willkommen bei den Technik-Deals!</b>\n\n"
          "Hier landen gebrauchte Technik-Angebote auf eBay.de, die <b>deutlich unter dem üblichen Preis</b> liegen – "
          "Konsolen, Apple, Steam Deck, VR, Drohnen, Grafikkarten und mehr.\n\n"
@@ -359,12 +359,22 @@ INTRO = ("👋 <b>Willkommen bei den Technik-Deals!</b>\n\n"
          f"💬 Fragen, Wünsche, Austausch: <a href=\"{DISCORD}\">unser Discord</a>")
 
 
-def intro_due(state: dict, send, pin) -> bool:
+def intro_due(state: dict, send, pin, edit=None) -> bool:
     if state.get("ch_intro"):
+        if edit and state.get("ch_intro_link") != DISCORD:   # запрошення змінилось -> переписати закріплений пост
+            try:
+                js = edit(state["ch_intro"], INTRO) or {}
+            except Exception as e:
+                print(f"   [канал] оновити вступ: {e.__class__.__name__}")
+                return False
+            if js.get("ok") or "not modified" in str(js.get("description") or ""):
+                state["ch_intro_link"] = DISCORD
+                print("   [канал] закріплений пост: посилання на Discord оновлено")
         return False
     mid = send(INTRO, None)
     if mid:
         state["ch_intro"] = mid
+        state["ch_intro_link"] = DISCORD
         try:
             pin(mid)
         except Exception as e:
@@ -415,8 +425,8 @@ def sender(chat: str):
 
 def editor(chat: str):
     def edit(mid: int, text: str):
-        tg("editMessageText", {"chat_id": chat, "message_id": mid, "text": text[:4096], "parse_mode": "HTML",
-                               "disable_web_page_preview": "true"})
+        return tg("editMessageText", {"chat_id": chat, "message_id": mid, "text": text[:4096], "parse_mode": "HTML",
+                                      "disable_web_page_preview": "true"})
     return edit
 
 
