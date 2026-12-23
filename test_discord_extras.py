@@ -57,6 +57,7 @@ class BumpTest(unittest.TestCase):
         self.assertTrue(dx.bump_due(st, NOW, b))
         st["dx_bump_reminded"] = NOW.isoformat()
         self.assertFalse(dx.bump_due(st, NOW + timedelta(hours=3), b))                # про цей цикл уже нагадали
+        self.assertTrue(dx.bump_due(st, NOW + timedelta(hours=6), b))                 # пропустили — ще раз через 6 год
         self.assertTrue(dx.bump_due(st, NOW + timedelta(hours=3), NOW + timedelta(minutes=30)))   # новий bump — новий цикл
         self.assertFalse(dx.bump_due({}, datetime(2026, 12, 20, 23, 0, tzinfo=timezone.utc), b))  # уночі мовчить
         self.assertFalse(dx.bump_due({"dx_bump_reminded": NOW.isoformat()}, NOW + timedelta(hours=5), None))
@@ -76,6 +77,7 @@ class BumpTest(unittest.TestCase):
             self.assertFalse(dx.bump_round(st, NOW + timedelta(minutes=10)))
         self.assertEqual(len(posts), 1)
         self.assertIn("<@42>", posts[0]["content"])
+        self.assertIn("</bump:", posts[0]["content"])
         self.assertEqual(posts[0]["allowed_mentions"], {"parse": [], "users": ["42"]})
 
 

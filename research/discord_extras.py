@@ -71,6 +71,9 @@ def ping_deal(state: dict, channel_id: str | None, model: str, cost: float, now:
 
 
 # ------------------------------------------------------------------------------------------------ bump
+BUMP_CMD = "</bump:947088344167366698>"   # клікабельна команда DISBOARD: клік вставляє її в поле вводу
+
+
 def last_bump(msgs: list[dict]) -> datetime | None:
     """Час останньої успішної відповіді DISBOARD на /bump серед повідомлень."""
     best = None
@@ -90,13 +93,14 @@ def last_bump(msgs: list[dict]) -> datetime | None:
 
 
 def bump_due(state: dict, now: datetime, bumped: datetime | None) -> bool:
-    """Чи пора нагадати: від останнього bump минуло ≥ 2 год і про цей цикл ще не нагадували; bump не видно — раз на 6 год."""
+    """Чи пора нагадати: від останнього bump минуло ≥ 2 год і про цей цикл ще не нагадували; далі (чи bump не видно) — раз на 6 год.
+    Сам bump бот не робить: Disboard і Discord забороняють автоматичний."""
     if not 9 <= now.astimezone(deal_channel._BERLIN).hour < 23:
         return False
     last = state.get("dx_bump_reminded")
     last = datetime.fromisoformat(last) if last else None
     if bumped:
-        return now - bumped >= COOLDOWN and (last is None or last < bumped)
+        return now - bumped >= COOLDOWN and (last is None or last < bumped or now - last >= REMIND_EVERY)
     return last is None or now - last >= REMIND_EVERY
 
 
@@ -115,7 +119,7 @@ def bump_round(state: dict, now: datetime) -> bool:
     if not owner and guild(state):
         owner = str((wishlist._req("GET", f"/guilds/{guild(state)}") or {}).get("owner_id") or "") or None
         state["dx_owner"] = owner
-    text = (f"<@{owner}> " if owner else "") + "⏰ Можна bump'нути: напиши тут `/bump` — сервер підніметься на Disboard."
+    text = (f"<@{owner}> " if owner else "") + f"⏰ Можна bump'нути: натисни {BUMP_CMD} і Enter (або напиши `/bump`)."
     js = wishlist._req("POST", f"/channels/{mod}/messages",
                        json={"content": text, "allowed_mentions": {"parse": [], "users": [owner] if owner else []}})
     return bool(js)
