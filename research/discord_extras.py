@@ -57,17 +57,17 @@ def ping_text(role_id: str, model: str, cost: float) -> str:
     return f"🔔 <@&{role_id}> {model} für {deal_channel._num(cost)} €"
 
 
-def ping_deal(state: dict, channel_id: str | None, model: str, cost: float, now: datetime) -> bool:
-    """Після поста угоди в #deals-de — пінг ролі її категорії. → True, якщо надіслано."""
+def ping_deal(state: dict, channel_id: str | None, model: str, cost: float, now: datetime) -> str | None:
+    """Після поста угоди в #deals-de — пінг ролі її категорії. → id повідомлення, якщо надіслано."""
     role = role_of(model)
     if not (role and channel_id and cost):
-        return False
+        return None
     rid = role_ids(state, now).get(role)
     if not rid:
-        return False
+        return None
     js = wishlist._req("POST", f"/channels/{channel_id}/messages",
                        json={"content": ping_text(rid, model, cost), "allowed_mentions": {"parse": [], "roles": [rid]}})
-    return bool(js)
+    return (js or {}).get("id")
 
 
 # ------------------------------------------------------------------------------------------------ bump

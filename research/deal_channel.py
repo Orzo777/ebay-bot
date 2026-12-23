@@ -30,7 +30,8 @@ SHARE, FLOOR = 0.85, 0.50      # повна ціна ≤ 85% p25 вживани�
 MIN_REF_N = 10                 # p25 з меншої кількості оголошень — ненадійна база
 PER_DAY, GAP_MIN = 8, 25
 QUEUE_TTL = timedelta(hours=2)  # кандидат у черзі довше — уже не свіжий
-TRACK = timedelta(hours=48)     # скільки стежимо, чи лот зник
+TRACK = timedelta(days=7)       # скільки стежимо, чи лот зник (23.12: було 48 год — далі пост висів «живим» назавжди)
+STALE_H = (4, 24)               # 23.12 (користувач): дешеве, а не купують — через стільки годин повна перевірка ще раз
 CHECK_EVERY = 300               # с, як часто дивимось, кого час перевірити на «зник?» (сам лот — next_check)
 CHECK_V = 3                     # версія повної перевірки; живі пости зі старою — перевіряємо знову
 SCAN_EVERY = 120                # с, одна модель за раз
@@ -170,6 +171,15 @@ def _num(x: float) -> str:
     return f"{x:,.0f}".replace(",", ".")
 
 
+SINGLE = "Einzelstück – wer zuerst kommt"
+
+
+def fix_stock(text: str, d: dict) -> str:
+    """23.12: у магазину кілька штук (Dyson V15 — 8) — тоді не «Einzelstück»."""
+    n = ((d or {}).get("estimatedAvailabilities") or [{}])[0].get("estimatedAvailableQuantity")
+    return text.replace(SINGLE, f"{n} Stück verfügbar") if isinstance(n, int) and n > 1 else text
+
+
 def post_text(name: str, lst: dict, ref: float, disc: float) -> str:
     title = html.escape(str(lst.get("title") or "")[:90])
     ship = float(lst.get("ship") or 0)
@@ -184,7 +194,7 @@ def post_text(name: str, lst: dict, ref: float, disc: float) -> str:
         who.append("Preisvorschlag möglich")
     if who:
         lines.append("👤 " + " · ".join(who))
-    lines.append("🛡 eBay-Käuferschutz · Einzelstück – wer zuerst kommt")
+    lines.append("🛡 eBay-Käuferschutz · " + SINGLE)
     return "\n".join(lines)
 
 
@@ -254,6 +264,22 @@ def ended_at(d: dict, now: datetime) -> datetime | None:
     return now if av == "OUT_OF_STOCK" else None
 
 
+def total(d: dict) -> float | None:
+    """Ціна з пересилкою з відповіді getItem."""
+    try:
+        so = d.get("shippingOptions") or [{}]
+        return float(d["price"]["value"]) + float((so[0].get("shippingCost") or {}).get("value") or 0)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+CHANGED = {"auction": "gibt es jetzt nur noch als Auktion", "price": "der Preis ist inzwischen gestiegen"}
+
+
+def changed_text(p: dict, why: str) -> str:
+    return f"ℹ️ <b>Nicht mehr aktuell</b> – {CHANGED[why]}.\n\n" + p["text"]
+
+
 def gone_minutes(p: dict, now: datetime) -> int:
     try:
         t0 = datetime.fromisoformat(str(p.get("created") or p["at"]).replace("Z", "+00:00"))
@@ -269,9 +295,9 @@ def gone_text(p: dict, now: datetime) -> str:
 
 
 def next_check(p: dict, now: datetime) -> str:
-    """Наступна перевірка «зник?»: перші 6 год — раз на 30 хв, далі — раз на 3 год (кожна = 1 запит із спільного ліміту)."""
-    young = now - datetime.fromisoformat(p["at"]) < timedelta(hours=6)
-    return (now + (timedelta(minutes=30) if young else timedelta(hours=3))).isoformat()
+    """Наступна перевірка «зник?»: перші 6 год — раз на 30 хв, далі — раз на 3 год, після 2 діб — раз на 6 (кожна = 1 запит із спільного ліміту)."""
+    age = now - datetime.fromisoformat(p["at"])
+    return (now + (timedelta(minutes=30) if age < timedelta(hours=6) else timedelta(hours=3 if age < timedelta(hours=48) else 6))).isoformat()
 
 
 def update_gone(state: dict, now: datetime, fetch_one, edit) -> int:
@@ -292,7 +318,14 @@ def update_gone(state: dict, now: datetime, fetch_one, edit) -> int:
                 p["gone_min"] = gone_minutes(p, res)
                 edit(p, gone_text(p, res))
             continue
+        if res is True and p.get("cost") and (getattr(fetch_one, "total", {}).get(iid) or 0) > p["cost"] * 1.04:
+            res = "price"
         if res is None or res is True:
+            continue
+        if isinstance(res, str):   # 23.12: Xbox Series S 350 € стала аукціоном, а пост 3 доби висів як жива угода
+            edit(p, changed_text(p, res))
+            p.update(gone=now.isoformat(), ge=1, why=res)   # без gone_min — у «розібрали» не рахуємо
+            n += 1
             continue
         end = res if isinstance(res, datetime) else now
         edit(p, gone_text(p, end))
@@ -436,6 +469,11 @@ def pinner(chat: str):
     return pin
 
 
+def auction_only(d: dict) -> bool:
+    opts = d.get("buyingOptions") or []
+    return bool(opts) and "FIXED_PRICE" not in opts
+
+
 def avail_fetcher(client, item_url: str, calls: dict):
     """Один лот — один getItem (масовий getItems eBay нам не дозволяє: 403, 15.12)."""
     import requests
@@ -448,10 +486,18 @@ def avail_fetcher(client, item_url: str, calls: dict):
                 return False
             if r.status_code != 200:
                 return None
-            return ended_at(r.json(), datetime.now(timezone.utc)) or True
+            d = r.json()
+            end = ended_at(d, datetime.now(timezone.utc))
+            if end:
+                return end
+            if auction_only(d):
+                return "auction"
+            fetch.total[iid] = total(d)
+            return True
         except Exception as e:
             print(f"   [канал] перевірка «зник?»: {e.__class__.__name__}")
             return None
+    fetch.total = {}
     return fetch
 
 
@@ -540,6 +586,19 @@ def text_trap(name: str, desc: str) -> str | None:
     return None
 
 
+def stale_prompt(age_h: float | None) -> str:
+    """23.12: дешева угода висить годинами — можливо, люди бачать те, чого не побачив бот."""
+    if not age_h:
+        return ""
+    return f"""
+IMPORTANT: this offer is clearly below the market price and has been online for about {age_h:.0f} hours, but nobody bought it.
+Look again for a concrete reason buyers may avoid it. Add one more field to the JSON:
+"suspicious": true | false - true ONLY for concrete evidence in the photos or text: stock or screenshot photos passed off as the
+real item, photos that contradict the text, contact or payment outside eBay, wording that only an image, box, voucher or
+"as described" item is sold, a hidden lock or ban. Slow sale alone, a plain text or a missing box is NOT evidence.
+If true, name the evidence in "problem_de"."""
+
+
 def ai_prompt(name: str, title: str, desc: str, aspects: dict) -> str:
     asp = "; ".join(f"{k}: {v}" for k, v in list((aspects or {}).items())[:25])
     return f"""You check one used-tech listing before it is posted in a public deals channel. Be strict: a wrong post is worse than no post.
@@ -613,6 +672,8 @@ def ai_verdict(js: dict | None) -> str | None:
                    ("price_is_for_something_else", "ціна не за весь товар")):
         if js.get(k) is True:
             return f"ШІ: {why} — {js.get('problem_de') or ''}"
+    if js.get("suspicious") is True and js.get("problem_de"):   # лише повторна перевірка (stale_prompt); без доказу — не чіпаємо
+        return f"ШІ: підозріло — {js['problem_de']}"
     return None
 
 
@@ -649,14 +710,22 @@ def discord_payload(text: str, kind: str, url: str | None = None, img: str | Non
     return {"username": "Tech Snipe", "avatar_url": AVATAR, "embeds": [emb]}
 
 
+def stale_stage(p: dict, now: datetime) -> int:
+    """Скільки повторних перевірок пост уже мав пройти за віком (STALE_H)."""
+    age = (now - datetime.fromisoformat(p["at"])).total_seconds() / 3600
+    return sum(1 for h in STALE_H if age >= h)
+
+
 def to_recheck(state: dict, now: datetime) -> tuple[str, dict] | None:
-    """Наступний живий пост, який публікувався до поточної повної перевірки."""
+    """Наступний живий пост, який публікувався до поточної повної перевірки або довго не продається."""
     for iid, p in (state.get("ch_posted") or {}).items():
-        if p.get("v") != CHECK_V and not p.get("gone") and p.get("rt", "") <= now.isoformat() and now - datetime.fromisoformat(p["at"]) < TRACK:
+        stage = stale_stage(p, now)
+        if (p.get("v") != CHECK_V or p.get("rc", 0) < stage) and not p.get("gone") and p.get("rt", "") <= now.isoformat() and now - datetime.fromisoformat(p["at"]) < TRACK:
             m = re.search(r"📉 (.+?) gebraucht sonst", p.get("text") or "")
             t = re.search(r"🔥 <b>(.+?)</b>", p.get("text") or "")
             if m and t:
-                return iid, {"name": html.unescape(m.group(1)), "lst": {"title": html.unescape(t.group(1))}}
+                return iid, {"name": html.unescape(m.group(1)), "lst": {"title": html.unescape(t.group(1))},
+                             "age_h": (now - datetime.fromisoformat(p["at"])).total_seconds() / 3600 if stage else None}
     return None
 
 
@@ -682,7 +751,7 @@ def discord_delete(hook: str, mid: str):
 def backfill(state: dict, now: datetime, limit: int = 5) -> list[dict]:
     """Угоди, які вже є в Telegram, ще продаються і яких немає в Discord («d» ще не пробували), — найстаріші першими."""
     live = [p for p in (state.get("ch_posted") or {}).values()
-            if "d" not in p and not p.get("gone") and p.get("url") and now - datetime.fromisoformat(p["at"]) < TRACK]
+            if "d" not in p and not p.get("gone") and p.get("url") and now - datetime.fromisoformat(p["at"]) < timedelta(hours=48)]
     return sorted(live, key=lambda p: p["at"])[:limit]
 
 

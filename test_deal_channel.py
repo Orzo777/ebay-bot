@@ -122,6 +122,48 @@ class GoneTest(unittest.TestCase):
         dc.intro_due(st, None, None, good)
         self.assertEqual(calls, [7, (7, True)])        # після успіху більше не чіпаємо
 
+    def test_changed_offer_is_not_live(self):
+        """23.12: Xbox Series S за 350 € стала аукціоном, а пост 3 доби висів як жива угода."""
+        self.assertTrue(dc.auction_only({"buyingOptions": ["AUCTION"]}))
+        self.assertFalse(dc.auction_only({"buyingOptions": ["FIXED_PRICE", "BEST_OFFER"]}))
+        self.assertFalse(dc.auction_only({}))
+        self.assertEqual(dc.total({"price": {"value": "320"}, "shippingOptions": [{"shippingCost": {"value": "6"}}]}), 326.0)
+        self.assertIsNone(dc.total({}))
+        mk = lambda: {"m": 1, "at": NOW.isoformat(), "text": "T", "cost": 300.0}   # noqa: E731
+        st, edits = {"ch_posted": {"auc": mk(), "up": mk(), "same": mk()}}, []
+
+        def fetch(iid):
+            return "auction" if iid == "auc" else True
+        fetch.total = {"up": 330.0, "same": 306.0}
+        self.assertEqual(dc.update_gone(st, NOW + timedelta(hours=72), fetch, lambda p, t: edits.append(t)), 2)   # і після 48 год
+        self.assertIn("Auktion", edits[0])
+        self.assertIn("Preis", edits[1])
+        self.assertNotIn("gone", st["ch_posted"]["same"])
+        self.assertNotIn("gone_min", st["ch_posted"]["auc"])                              # не «розібрали»
+
+    def test_stale_deals_checked_again(self):
+        text = dc.post_text("Xbox Series S", lst(title="Microsoft Xbox Series S 512GB"), 428, 0.28)
+        p = {"m": 1, "at": NOW.isoformat(), "text": text, "v": dc.CHECK_V}
+        st = {"ch_posted": {"a": p}}
+        self.assertIsNone(dc.to_recheck(st, NOW + timedelta(hours=3)))
+        iid, e = dc.to_recheck(st, NOW + timedelta(hours=5))
+        self.assertEqual((iid, round(e["age_h"])), ("a", 5))
+        p["rc"] = dc.stale_stage(p, NOW + timedelta(hours=5))
+        self.assertIsNone(dc.to_recheck(st, NOW + timedelta(hours=20)))
+        self.assertIsNotNone(dc.to_recheck(st, NOW + timedelta(hours=25)))
+        p["rc"] = dc.stale_stage(p, NOW + timedelta(hours=25))
+        self.assertIsNone(dc.to_recheck(st, NOW + timedelta(days=6)))                     # двічі — і досить
+        ok = {"is_expected_product": "yes", "complete_and_working": "yes"}
+        self.assertIsNone(dc.ai_verdict(dict(ok, suspicious=True, problem_de="")))        # без доказу не прибираємо
+        self.assertIn("підозріло", dc.ai_verdict(dict(ok, suspicious=True, problem_de="Nur ein Foto vom Karton")))
+        self.assertEqual(dc.stale_prompt(None), "")
+        self.assertIn("suspicious", dc.stale_prompt(5))
+
+    def test_stock_line(self):
+        t = dc.post_text("RTX 4070", lst(), 745, 0.2)
+        self.assertIn("Einzelstück", dc.fix_stock(t, {"estimatedAvailabilities": [{"estimatedAvailableQuantity": 1}]}))
+        self.assertIn("8 Stück verfügbar", dc.fix_stock(t, {"estimatedAvailabilities": [{"estimatedAvailableQuantity": 8}]}))
+
 
 if __name__ == "__main__":
     unittest.main()

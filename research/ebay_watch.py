@@ -790,6 +790,8 @@ def channel_check(client, iid: str, e: dict, state: dict | None = None) -> bool 
     why = []
     if not d or deal_channel.ended_at(d, datetime.now(timezone.utc)):
         why = ["уже продано / знято"]
+    elif deal_channel.auction_only(d):
+        why = ["лише аукціон, без «Sofort-Kaufen»"]
     elif not deal_channel.title_ok(name, title):
         why = ["назва не проходить правило моделі"]
     elif not deal_channel.cat_ok(name, str(d.get("categoryPath") or "").split("|")):
@@ -814,19 +816,23 @@ def channel_check(client, iid: str, e: dict, state: dict | None = None) -> bool 
         imgs = [b for b in (photo_check._download(u) for u in ebay_images(d)[:2]) if b]
         if not imgs:
             return None
-        js = photo_check.ask_gemini(imgs, deal_channel.ai_prompt(name, title, desc, aspects), budget=20)   # не тримаємо пошук RAM
+        js = photo_check.ask_gemini(imgs, deal_channel.ai_prompt(name, title, desc, aspects)
+                                    + deal_channel.stale_prompt(e.get("age_h")), budget=20)   # не тримаємо пошук RAM
         if js is None:
             print(f"   [канал] ШІ не відповів — «{title[:50]}» чекає")
             deal_channel.ai_pause(state, datetime.now(timezone.utc))
             return None
         bad = deal_channel.ai_verdict(js)
         why = [bad] if bad else []
+    e["why"] = "; ".join(map(str, why))
     if why:
         print(f"   [канал] не публікую «{title[:50]}»: {'; '.join(map(str, why))[:160]}")
         if state is not None and lst.get("price") is not None and "продано" not in why[0]:
             cost = float(lst.get("price") or 0) + float(lst.get("ship") or 0)
             deal_channel.block(state, datetime.now(timezone.utc), title, cost, e.get("quick", 0), deal_channel.why_de(why))
         return False
+    if e.get("text"):
+        e["text"] = deal_channel.fix_stock(e["text"], d)
     return True
 
 
@@ -911,8 +917,18 @@ def channel_round(client, state: dict, now: datetime, chat: str):
             if hook_de and p.get("d"):
                 deal_channel.discord_delete(hook_de, p["d"])
             print(f"   [канал] прибрано пост, що не пройшов повну перевірку: {iid}")
+            try:   # 23.12: власник бачить, що й чому прибрано; пінг ролі до цього поста — теж геть
+                if p.get("ping"):
+                    wishlist._req("DELETE", f"/channels/{wishlist.find_channel(state, 'deals-de', 'deals_ch')}/messages/{p['ping']}")
+                mod = wishlist.find_channel(state, wishlist.MOD_CHANNEL, "mod_ch")
+                if mod:
+                    wishlist.send(mod, f"🧹 Прибрав пост «{e0['lst']['title'][:80]}»: {e0.get('why') or 'не пройшов перевірку'}\n<{p.get('url')}>")
+            except Exception as ex:
+                print(f"   [discord] прибирання: {ex.__class__.__name__}")
         elif v:
-            p["v"] = deal_channel.CHECK_V
+            p["v"], p["rc"] = deal_channel.CHECK_V, deal_channel.stale_stage(p, now)
+            if e0.get("age_h"):
+                print(f"   [канал] повторна перевірка через {e0['age_h']:.0f} год: гаразд — {iid}")
         else:
             p["rt"] = (now + timedelta(minutes=30)).isoformat()
     if allowed and due(state, "ch_scan_at", deal_channel.SCAN_EVERY, now):
@@ -925,8 +941,9 @@ def channel_round(client, state: dict, now: datetime, chat: str):
         if hook_de:
             p["d"] = deal_channel.discord_send(hook_de, deal_channel.discord_payload(p["text"], "deal", p["url"], p.get("img")))
         try:   # 20.12: пінг ролі категорії (окремим повідомленням — щоб не потрапило на сервери-підписники)
-            if p.get("d") and discord_extras.ping_deal(state, wishlist.find_channel(state, "deals-de", "deals_ch"),
-                                                       p.get("name") or "", p.get("cost") or 0, now):
+            p["ping"] = p.get("d") and discord_extras.ping_deal(state, wishlist.find_channel(state, "deals-de", "deals_ch"),
+                                                                p.get("name") or "", p.get("cost") or 0, now)
+            if p["ping"]:
                 print("   [discord] пінг ролі")
         except Exception as ex:
             print(f"   [discord] роль: {ex.__class__.__name__}")
