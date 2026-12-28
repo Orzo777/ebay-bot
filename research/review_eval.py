@@ -16,7 +16,7 @@ import requests
 
 import photo_check as pc
 
-BAD = [("ka", "3543763957"), ("ka", "3541673511"), ("ebay", "336845197747")]
+BAD = [("ka", "3543763957"), ("ka", "3541673511"), ("ebay", "336845197747"), ("ebay", "117584393789")]
 GOOD = [("ebay", "336844624233"), ("ebay", "336849011147"), ("ebay", "336849477931"), ("ebay", "336849525826")]
 UA = {"User-Agent": "Mozilla/5.0", "Accept-Language": "de-DE"}
 

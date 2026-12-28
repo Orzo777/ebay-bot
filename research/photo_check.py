@@ -62,6 +62,8 @@ Look ONLY at the photos (not the title) and answer with JSON:
 {{"shown": "short description of what the photos show",
   "label_text": "exact text you can read on RAM module stickers (part number, capacity line like 8GB (2x4GB)), else empty",
   "ram_modules_visible": number of distinct RAM sticks visible in one photo (max over photos) or null,
+  "ram_sticks_total": number of DIFFERENT physical RAM sticks shown across ALL photos together (front and back of the same
+      stick = 1; two close-ups of two different sticks = 2) or null if you cannot tell,
   "ram_gb_per_module": capacity of ONE stick in GB or null. A Corsair/G.Skill kit sticker like "8GB (2x4GB)" or "32GB (2x16GB)"
       is printed on every stick of the kit and means per-stick = the number inside the parentheses (4 or 16),
   "ram_form": "desktop" (long DIMM, 288/240 pins) or "laptop" (short SO-DIMM) or null,
@@ -224,6 +226,8 @@ def compare(exp: dict, ph: dict) -> tuple[list[str], list[str]]:
             n = vis if isinstance(vis, int) and vis > 1 else None
             bad.append(f"на наклейці {per} GB на планку" + (f", планок видно {n} → разом {n * per} GB" if n else "")
                        + f" (у назві {exp['total']} GB, ми рахували {exp['modules']}×{exp['per']})")
+        elif only_one_shown(exp, ph):
+            bad.append(ONE_STICK_MSG + f" з {exp['modules']} — решти може й не бути")
         elif isinstance(vis, int) and vis > exp["modules"] and exp["modules"] >= 1 and not per:
             warn.append(f"на фото {vis} планки, а ми рахували {exp['modules']} — уточни, що продається")
         form = ph.get("ram_form")
@@ -244,6 +248,14 @@ def compare(exp: dict, ph: dict) -> tuple[list[str], list[str]]:
 
 STATS = {"ok": 0, "fail": 0}
 SERVER_MSG = "на фото серверна пам'ять (Registered ECC)"
+ONE_STICK_MSG = "на фото лише 1 планка"
+
+
+def only_one_shown(exp: dict, ph: dict) -> bool:
+    """28.12 (користувач: «тільки 1 планка з 4, яких може і не бути — пропускаємо»): Micron 4×32 ГБ за 470 € з одним фото
+    однієї планки пройшов як «торгуйся». На всіх фото разом одна планка, а продають кілька → картки не буде."""
+    shown = [n for n in (ph.get("ram_modules_visible"), ph.get("ram_sticks_total")) if isinstance(n, int)]
+    return exp["modules"] > 1 and bool(shown) and max(shown) == 1
 
 
 AI_FAILED = "⚠️ ШІ не відповів — опис і фото НЕ перевірені: прочитай опис сам (скільки планок і за що ціна)"
@@ -369,9 +381,11 @@ def add_to_card(message_id: int | None, html_text: str, reply_markup: str | None
                 reply_markup = json.dumps(kb, ensure_ascii=False)
             except (ValueError, KeyError, TypeError):
                 pass
-    folded = collapse_server and bad and escape(SERVER_MSG) in line
+    why_folded = next((m for m in (SERVER_MSG, ONE_STICK_MSG) if escape(m) in line), None) if collapse_server and bad else None
+    folded = why_folded is not None
     if folded:   # 03.10: користувач хоче, щоб такі картки відсіювались, а не висіли з ⛔
-        text = (f"🗑 <b>Відсіяно: {escape(SERVER_MSG)}</b> — у звичайний ПК не піде\n"
+        note = "у звичайний ПК не піде" if why_folded == SERVER_MSG else "решти може й не бути, пропускаємо"
+        text = (f"🗑 <b>Відсіяно: {escape(why_folded)}</b> — {note}\n"
                 f"<i>{escape(title[:90])}</i> · {res.get('price', 0):.0f} €")
     elif bad and "НЕ БЕРИ" in line:   # 19.10: дефект / не той товар з опису — «вигідно» з картки геть, кнопки лишаються
         text = line.replace("📷 ", "", 1) + f"\n\n<i>{escape(title[:90])}</i> · {res.get('price', 0):.0f} €"

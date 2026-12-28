@@ -51,6 +51,37 @@ class TestPhotoCheck(unittest.TestCase):
         self.assertIn(SERVER_MSG, compare(exp, dict(ok, label_text="16GB 2Rx8 PC4 - 2666V - RE1 - 11"))[0][0])   # модель сказала «ні»
         self.assertIn(SERVER_MSG, compare(exp, dict(ok, label_text="HMA82GR7AFR8N-VK TF AC"))[0][0])
 
+    def test_one_stick_of_several_is_skipped(self):
+        # 28.12: eBay «Set 4x 32 GB DDR4 SO-DIMM 2666 Micron 128 GB RAM» 470 € — одне фото однієї планки, картка пішла
+        from photo_check import ONE_STICK_MSG
+        exp = expectation(evaluate("Set 4x 32 GB DDR4 SO-DIMM 2666 Micron 128 GB RAM", 470))
+        self.assertEqual((exp["modules"], exp["per"]), (4, 32))
+        ph = {"ram_gb_per_module": 32, "ram_modules_visible": 1, "ram_form": "laptop", "ram_gen": "DDR4", "confidence": "high"}
+        self.assertIn(ONE_STICK_MSG, compare(exp, ph)[0][0])
+        self.assertIn(ONE_STICK_MSG, compare(exp, dict(ph, ram_sticks_total=1))[0][0])
+        self.assertEqual(compare(exp, dict(ph, ram_sticks_total=4)), ([], []))   # кожна планка окремим фото — чесний лот
+        self.assertEqual(compare(exp, dict(ph, ram_modules_visible=4)), ([], []))
+        self.assertEqual(compare(exp, dict(ph, ram_modules_visible=None)), ([], []))   # запакована коробка — не знаємо
+        self.assertEqual(compare(exp, dict(ph, confidence="low")), ([], []))
+        one = expectation(evaluate("Micron 32GB DDR4 SO-DIMM 2666", 90))
+        self.assertEqual(compare(one, ph), ([], []))   # одну й продають
+
+    def test_one_stick_card_folded_for_subscriptions(self):
+        import requests
+
+        import photo_check
+        sent = []
+        saved = (photo_check.photo_line, requests.post)
+        photo_check.photo_line = lambda *a, **k: ("📷 <b>⛔ ФОТО НЕ ЗБІГАЄТЬСЯ З НАЗВОЮ:</b> "
+                                                  + escape(photo_check.ONE_STICK_MSG) + " з 2 — …", True)
+        requests.post = lambda url, data=None, **k: (sent.append(data), type("R", (), {"status_code": 200})())[1]
+        try:
+            add_to_card(7, "КАРТКА", '{"inline_keyboard": []}', {"price": 85}, "2x 16GB DDR4", ["u"], collapse_server=True)
+        finally:
+            photo_check.photo_line, requests.post = saved
+        self.assertTrue(sent[0]["text"].startswith("🗑 <b>Відсіяно: на фото лише 1 планка"))
+        self.assertNotIn("reply_markup", sent[0])
+
     def test_server_card_folded_only_for_subscriptions(self):
         import requests
 
