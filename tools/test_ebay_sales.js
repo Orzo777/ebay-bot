@@ -112,8 +112,9 @@ check('mail after sync = duplicate', [ctx.syncedSale_(['336849011147'], D('2026-
 // 13.12: дата продажу №6 — «нещодавно» відносно сьогодні (продажі старші за 30 днів відправку не записують; 03.11 «постаріла»)
 deals.cells['10:' + COL.sdate] = D(new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10));
 vm.runInContext('syncApply_(__p)', Object.assign(ctx, { __p: { lots: [], ask: [], ended: [],
-  fees: [{ order_id: '03-15393-72038', item_id: '336849011147', sku: 'ledger-5', label: 5.79, fees: 10.06 }],
+  fees: [{ order_id: '03-15393-72038', item_id: '336849011147', sku: 'ledger-5', label: 5.79, fees: 10.06, ads: 10.06 }],
   shipped: [{ order_id: '03-15393-72038', item_id: '336849011147', sku: 'ledger-5', track: '02307144017733', carrier: 'Hermes', date: '2026-11-03' }] } }));
+check('ad fee named as ads', [/№6 .*реклама 10,06 €/.test(sent.map((x) => x[0]).join('\n')), /реклама \/ комісія/.test(last())], [true, false]);
 check('fees on №6', [cell(6, 'sship'), cell(6, 'comm'), cell(5, 'comm')], [5.79, 10.06, 9.52]);
 check('shipped №6', [ctx.events_()[6].outTrack, (ctx.events_()[5] || {}).outTrack], ['02307144017733', undefined]);
 
@@ -146,6 +147,18 @@ say('відправив 1');
 check('sent without track pulls from eBay', [disp.map((d) => d.mode), /Трек візьму з eBay сам/.test(last()), /Додай трек/.test(last())], [['sync'], true, false]);
 say('відправив 1 02304112003507');
 check('sent with track — no extra sync', disp.filter((d) => d.mode === 'sync').length, 1);
+// 31.12: усе продано (відкритих рядків немає) — звірка все одно йде, поки є свіжий продаж; давній продаж — уже ні
+const RealDate = Date, open0 = ctx.openRowsNotes_;
+vm.runInContext('__noon = new Date(new Date().toISOString().slice(0, 10) + "T11:00:00Z").getTime(); __D = Date;' +
+  'Date = class extends __D { constructor(...a) { if (a.length) super(...a); else super(__noon); } static now() { return __noon; } };' +
+  '__open = openRowsNotes_; openRowsNotes_ = function () { return []; };', ctx);
+const nWatch = disp.length;
+delete store.LISTINGS_WATCH_AT;
+check('sync runs when all is sold', [ctx.listingsWatch_(), disp.length - nWatch, disp[disp.length - 1].rows], [true, 1, []]);
+delete store.LISTINGS_WATCH_AT;
+vm.runInContext('__recent = recentEbaySale_; recentEbaySale_ = function () { return false; };', ctx);
+check('no recent sale → no sync', [ctx.listingsWatch_(), disp.length - nWatch], [false, 1]);
+vm.runInContext('recentEbaySale_ = __recent; openRowsNotes_ = __open; Date = __D;', ctx);
 delete store.EBAY_RT;
 
 // 4) скасоване замовлення → рядок назад у продаж (та сама дата й ціна); вже скасоване — вдруге не чіпаємо

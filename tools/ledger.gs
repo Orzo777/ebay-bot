@@ -21,7 +21,7 @@
  *      OFFICE_BOT_TOKEN → у новому боті натиснути «Start» → функція connectOfficeBot → «Виконати».
  */
 
-const VER_LEDGER = '2026-12-17b';   // версія файлу: сторож порівнює з GitHub і нагадує оновити (при зміні файлу — підняти)
+const VER_LEDGER = '2026-12-31a';   // версія файлу: сторож порівнює з GitHub і нагадує оновити (при зміні файлу — підняти)
 const LEDGER_TITLE = 'Облік перепродажу';
 const LEDGER_FIRST = 5;          // перший рядок даних в «Угоди»
 const EUR_FMT = '#,##0.00 "€";-#,##0.00 "€";"–"';
@@ -1565,12 +1565,18 @@ function signKey_() {
   try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('EBAY_SIGN') || 'null'); } catch (e) { return null; }
 }
 
+function recentEbaySale_(days) {
+  const from = dayNum_(iso_(new Date())) - days;
+  return ledgerRows_().some(function (r) { return r.status === 'Продано' && r.sdate && dayNum_(r.sdate) >= from; });
+}
+
 function listingsWatch_() {
   const props = PropertiesService.getScriptProperties(), now = Date.now(), rt = props.getProperty('EBAY_RT');
   const h = Number(new Date().toLocaleString('en-GB', { timeZone: 'Europe/Berlin', hour: '2-digit', hour12: false }));
   if (!rt || !(h >= 8 && h <= 21) || now - Number(props.getProperty('LISTINGS_WATCH_AT') || 0) < 3 * 3600 * 1000) return false;
   const rows = openRowsNotes_();
-  if (!rows.length) return false;
+  // 31.12: усе продано — звірка однаково потрібна (етикетка, реклама, трек, скасування останніх продажів)
+  if (!rows.length && !recentEbaySale_(21)) return false;
   props.setProperty('LISTINGS_WATCH_AT', String(now));
   // 19.10: раз на добу (після 10:00) — ще й ціни наших лотів проти конкурентів
   const day = iso_(new Date()), market = h >= 10 && props.getProperty('MARKET_CHECK_DAY') !== day;
@@ -1676,6 +1682,14 @@ function auditReport_(list, manual) {
  *  замовленню (research/finances.py) → «Моя пересилка покупцю» і «Комісія eBay» проданого рядка; прибуток таблиця рахує
  *  сама. Рядок — за SKU «ledger-N» або номером оголошення в нотатках; лот на кілька штук — кожне замовлення свій рядок
  *  (FEES_ORDER: замовлення → №). Повідомлення — лише коли суми нові / змінились. */
+function feesText_(fees, ads) {   // 31.12 (користувач: «бот не розрізняє комісію eBay від реклами»)
+  if (!fees) return '';
+  const e = function (x) { return x.toFixed(2).replace('.', ',') + ' €'; };
+  if (ads == null) return 'реклама / комісія ' + e(fees);
+  const rest = Math.round((fees - ads) * 100) / 100;
+  return [ads ? 'реклама ' + e(ads) : '', rest > 0.01 ? '⚠️ комісія з продажу ' + e(rest) + ' (бот рахує без неї — скажи Claude)' : '']
+    .filter(Boolean).join(' · ');
+}
 function feesFromEbay_(list, out) {
   if (!list.length) return;
   const props = PropertiesService.getScriptProperties(), done = JSON.parse(props.getProperty('FEES_ORDER') || '{}');
@@ -1698,15 +1712,16 @@ function feesFromEbay_(list, out) {
     }
     if (!r) return;
     const label = Math.round((Number(x.label) || 0) * 100) / 100, fees = Math.round((Number(x.fees) || 0) * 100) / 100;
+    const ads = x.ads == null ? null : Math.round((Number(x.ads) || 0) * 100) / 100;
     if (prev && prev[0] === r.n && prev[1] === label && prev[2] === fees) return;
     const row = r.n + LEDGER_FIRST - 1;
     if (label) sh.getRange(row, COL.sship).setValue(label);
     if (fees && !sh.getRange(row, COL.comm).getFormula()) sh.getRange(row, COL.comm).setValue(fees);
-    done[x.order_id] = [r.n, label, fees];
+    done[x.order_id] = [r.n, label, fees, ads];
     taken[r.n] = x.order_id;
     const profit = num_(sh.getRange(row, COL.profit).getValue());
     out.push('🧾 №' + r.n + ' ' + h_(String(listTitle_(r.n, r.title)).slice(0, 34).trim()) + ': фактично eBay — ' +
-             [label ? 'етикетка ' + label.toFixed(2).replace('.', ',') + ' €' : '', fees ? 'реклама / комісія ' + fees.toFixed(2).replace('.', ',') + ' €' : '']
+             [label ? 'етикетка ' + label.toFixed(2).replace('.', ',') + ' €' : '', feesText_(fees, ads)]
                .filter(Boolean).join(' · ') + ', записав' + (profit != null ? ' → прибуток ' + (profit >= 0 ? '+' : '') + profit.toFixed(2).replace('.', ',') + ' €' : ''));
   });
   props.setProperty('FEES_ORDER', JSON.stringify(capKeys_(done, 300)));
@@ -4226,6 +4241,16 @@ function ebayMailGemini_(subject, body) {
 }
 
 /** Виплата → до останнього проданого без виплати; → {n, sale, fee} або null. */
+/** 31.12 (користувач: «бот не розрізняє комісію eBay від реклами»): що eBay зняв, крім етикетки. Лист про виплату причини не
+ *  називає — її знає лише фінансовий звіт (feesFromEbay_); немає розбивки — звірка найближчим запуском, без «скажи Claude». */
+function payoutHeld_(p) {
+  if (p.held < 0.05) return '\n✅ Більше нічого не знято: ні комісії, ні реклами.';
+  if (p.known && Math.abs(p.known.fees - p.held) < 0.05) return '\nЗнято: ' + feesText_(p.known.fees, p.known.ads) + '.';
+  PropertiesService.getScriptProperties().setProperty('LISTINGS_WATCH_AT', '0');
+  return '\nЩе знято <b>' + p.held.toFixed(2) + ' €</b> (' + (p.held / p.sale * 100).toFixed(1) + '%) — найімовірніше реклама. ' +
+    'Точно, реклама це чи комісія, візьму зі звіту eBay і напишу.';
+}
+
 function payoutToSale_(amount) {
   const ev = events_();
   const sold = ledgerRows_().filter(function (r) { return r.status === 'Продано' && r.sprice && !(ev[r.n] || {}).payout; })
@@ -4238,7 +4263,11 @@ function payoutToSale_(amount) {
   sh.getRange(row, COL.note).setValue((note ? note + '; ' : '') + 'виплата eBay ' + amount.toFixed(2) + ' €');
   // 10.10: етикетку, куплену в eBay, eBay віднімає з виплати (155,49 − 6,19 = 149,30 при Transaktionsgebühren 0,00) — це не комісія
   const label = Number(sh.getRange(row, COL.sship).getValue()) || 0;
-  return { n: r.n, title: r.title, sale: r.sprice, label: label, fee: r.sprice > 0 ? Math.max(0, r.sprice - label - amount) / r.sprice : null };
+  // 31.12: різниця може бути рекламою — розбивка зі звіту eBay (FEES_ORDER: №, етикетка, усе знято, з них реклама)
+  const f = JSON.parse(PropertiesService.getScriptProperties().getProperty('FEES_ORDER') || '{}');
+  const k = Object.keys(f).filter(function (o) { return f[o][0] === r.n && f[o][3] != null; }).pop();
+  const held = Math.round(Math.max(0, r.sprice - label - amount) * 100) / 100;
+  return { n: r.n, title: r.title, sale: r.sprice, label: label, held: held, known: k ? { fees: f[k][2], ads: f[k][3] } : null };
 }
 
 /** 19.10: повернення DDR5 №7 (ми — покупець) прийшло з порадою для продавця. Хто ми: слова eBay до покупця або товар
@@ -4350,9 +4379,7 @@ function processEbayMail_(log, done) {
         notify_('💶 <b>Виплата eBay</b>: ' + (amount ? amount.toFixed(2) + ' €' : 'суму не прочитав') +
           (p ? ' — за №' + p.n + ' «' + esc_(String(p.title).slice(0, 50)) + '» (продано за ' + Number(p.sale).toFixed(2) + ' €)' +
             (p.label ? ', мінус етикетка ' + p.label.toFixed(2) + ' €' : '') +
-            (p.fee != null ? '\nРеальна комісія eBay ≈ <b>' + (p.fee * 100).toFixed(1) + '%</b>' + (p.fee < 0.02
-              ? ' — комісії немає, як і закладено в розрахунки бота.'
-              : ' — бот рахує без комісії (з 09.10). Скажи Claude — повернемо її в розрахунки.') : '') : ''), null, 'HTML');
+            payoutHeld_(p) : ''), null, 'HTML');
         log.appendRow([m.getId(), m.getDate(), m.getFrom(), subject, 'eBay: виплата ' + (amount || '?'), p ? p.n + LEDGER_FIRST - 1 : '', '']);
         n++;
         return;

@@ -122,13 +122,29 @@ mails = [msg('p1', 'Ihre Auszahlung wurde gesendet', 'Wir haben Ihre Auszahlung 
 gemini = [{ kind: 'payout', role: 'seller', amount: 164.49, uk: 'Виплата 164,49 €.' }];
 ctx.processEbayMail_(log, done);
 t = sent[sent.length - 1][0];
-check('payout matched to latest sale', [/164\.49 € — за №1 «Corsair/.test(t), /≈ <b>0\.0%<\/b>[\s\S]*комісії немає/.test(t)], [true, true]);
+check('payout matched to latest sale', [/164\.49 € — за №1 «Corsair/.test(t), /Більше нічого не знято: ні комісії, ні реклами/.test(t)], [true, true]);
 check('note written + event', [/виплата eBay 164\.49/.test(deals.cells['5:22']), JSON.parse(store.LEDGER_EVENTS)[1].payout], [true, 164.49]);
 // друга виплата → наступний продаж (OWC), реальна комісія 6,5%
 mails = [msg('p2', 'Auszahlung', 'Auszahlung EUR 112,20')];
 gemini = [];   // Gemini недоступний — сума з тексту, тип з теми
 ctx.processEbayMail_(log, done);
-check('fallback payout w/o Gemini → next sale, fee shown', /112\.20 € — за №2 «OWC[\s\S]*≈ <b>6\.5%<\/b>[\s\S]*повернемо/.test(sent[sent.length - 1][0]), true);
+store.LISTINGS_WATCH_AT = '1';   // 31.12: різниця — «найімовірніше реклама», без «скажи Claude»; розбивку візьме найближча звірка
+const ev0 = JSON.parse(store.LEDGER_EVENTS); delete ev0[2].payout; store.LEDGER_EVENTS = JSON.stringify(ev0);
+mails = [msg('p2b', 'Auszahlung', 'Auszahlung EUR 112,20')];
+ctx.processEbayMail_(log, done);
+t = sent[sent.length - 1][0];
+check('fallback payout w/o Gemini → next sale, held shown', [/112\.20 € — за №2 «OWC[\s\S]*<b>7\.80 €<\/b> \(6\.5%\) — найімовірніше реклама/.test(t),
+  /Claude|Реальна комісія/.test(t), store.LISTINGS_WATCH_AT], [true, false, '0']);
+// розбивка вже є у звіті eBay: реклама — просто реклама; комісія з продажу — попередження
+[[7.8, 7.8, /Знято: реклама 7,80 €\./, false], [7.8, 3.8, /реклама 3,80 € · ⚠️ комісія з продажу 4,00 €/, true]].forEach((c, i) => {
+  store.FEES_ORDER = JSON.stringify({ 'o-2': [2, 0, c[0], c[1]] });
+  const e2 = JSON.parse(store.LEDGER_EVENTS); delete e2[2].payout; store.LEDGER_EVENTS = JSON.stringify(e2);
+  mails = [msg('p2c' + i, 'Auszahlung', 'Auszahlung EUR 112,20')];
+  ctx.processEbayMail_(log, done);
+  t = sent[sent.length - 1][0];
+  check('payout with known split ' + i, [c[2].test(t), /Claude/.test(t)], [true, c[3]]);
+});
+delete store.FEES_ORDER;
 
 // не наше (реклама з «Anfrage» у темі, Gemini каже other) — без повідомлення, але в лог
 const n0 = sent.length;
@@ -151,6 +167,6 @@ mails = [msg('p3', 'Ihre Auszahlung wurde gesendet', 'Auszahlung EUR 113,81')];
 gemini = [{ kind: 'payout', role: 'seller', amount: 113.81 }];
 ctx.processEbayMail_(log, done);
 t = sent[sent.length - 1][0];
-check('payout minus label → 0% fee', [/мінус етикетка 6\.19 €/.test(t), /≈ <b>0\.0%<\/b>/.test(t)], [true, true]);
+check('payout minus label → nothing held', [/мінус етикетка 6\.19 €/.test(t), /Більше нічого не знято/.test(t)], [true, true]);
 console.log(bad ? 'FAILED ' + bad : 'OK');
 process.exit(bad ? 1 : 0);

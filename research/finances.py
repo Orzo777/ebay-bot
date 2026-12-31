@@ -27,7 +27,8 @@ def _amount(x) -> float:
 
 
 def order_costs(transactions: list[dict]) -> dict:
-    """Транзакції Finances API → {order_id: {"label": €, "fees": €}} (витрати — додатні; повернення витрат — мінус)."""
+    """Транзакції Finances API → {order_id: {"label": €, "fees": €, "ads": €}} (витрати — додатні; повернення — мінус).
+    31.12 (користувач: «бот не розрізняє комісію й рекламу»): fees — усе разом, ads — скільки з цього реклама."""
     out = {}
     for t in transactions:
         oid = _order_of(t)
@@ -35,15 +36,17 @@ def order_costs(transactions: list[dict]) -> dict:
             continue
         typ = t.get("transactionType") or ""
         sign = -1.0 if t.get("bookingEntry") == "CREDIT" else 1.0   # витрата — DEBIT; повернення етикетки / комісії — CREDIT
-        c = out.setdefault(oid, {"label": 0.0, "fees": 0.0})
+        c = out.setdefault(oid, {"label": 0.0, "fees": 0.0, "ads": 0.0})
         if typ == "SHIPPING_LABEL":
             c["label"] += sign * _amount(t.get("amount"))
         elif typ == "NON_SALE_CHARGE":   # реклама Basis («Gebühr für Basis-Anzeigen») та інші платні опції замовлення
             c["fees"] += sign * _amount(t.get("amount"))
+            if "AD_FEE" in str(t.get("feeType") or "").upper():
+                c["ads"] += sign * _amount(t.get("amount"))
         elif typ == "SALE":   # комісія з продажу (приватний продавець — 0)
             c["fees"] += sum(_amount(f.get("amount")) for li in t.get("orderLineItems") or []
                              for f in li.get("marketplaceFees") or [])
-    return {k: {"label": round(v["label"], 2), "fees": round(v["fees"], 2)} for k, v in out.items()
+    return {k: {"label": round(v["label"], 2), "fees": round(v["fees"], 2), "ads": round(v["ads"], 2)} for k, v in out.items()
             if v["label"] or v["fees"]}
 
 
