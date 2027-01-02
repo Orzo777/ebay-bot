@@ -100,6 +100,27 @@ gemini = [{ kind: 'offer', role: 'buyer', item: 'RAM', my_amount: 60, offer_stat
 ctx.processEbayMail_(log, done);
 check('accepted offer', /✅ Пропозицію 60 € прийнято — оплати в eBay/.test(sent[sent.length - 1][0]), true);
 
+// 02.01: кнопка вела на головну eBay (логотип листа: «/?…&mesgId=…») — має відкривати саме оголошення, і на відхиленій теж
+const logo = '<a href="https://www.ebay.de/?plmtId=1100001&amp;mesgId=5738668841163306011&amp;mkpid=0"><img alt="eBay"></a>';
+const btnUrl = () => ((sent[sent.length - 1][1] || {}).inline_keyboard || [[{}]])[0][0].url;
+const offer = (id, html, body, g) => { mails = [msg(id, 'Ihr Preisvorschlag', body || 'Preisvorschlag EUR 56,00', html)];
+  gemini = [Object.assign({ kind: 'offer', role: 'buyer', item: 'RAM 2x 16GB DDR4-2400', my_amount: 56, offer_status: 'declined' }, g || {})];
+  ctx.processEbayMail_(log, done); return btnUrl(); };
+const main = '<a href="https://www.ebay.de/itm/147753884976?_trksid=p2380424&amp;mesgId=5">RAM 2x 16GB DDR4-2400</a>';
+const other = '<a href="https://www.ebay.de/itm/287714173973?x=1">Samsung 16GB DDR4-3200 ECC</a>';
+const deal = 'https://www.ebay.de/itm/147753884976';
+check('declined offer → listing, not home page', offer('k1', logo + main + other), deal);
+check('pending offer → listing', offer('k2', logo + main + other, '', { offer_status: 'pending' }), deal);
+check('similar item first in mail → still ours (by title)', offer('k3', logo + other + main), deal);
+check('article number in text wins', offer('k4', logo + other, 'Artikelnummer: 147753884976'), deal);
+check('redirect link (encoded)', offer('k5', logo + '<a href="https://rover.ebay.com/rover/0/?mpre=https%3A%2F%2Fwww.ebay.de%2Fitm%2F147753884976%3Fa%3D1">Ansehen</a>'), deal);
+check('no number → offers page, not home', offer('k6', logo), 'https://www.ebay.de/mye/myebay/bidsoffers');
+check('seller offer without number → no button to home', offer('k7', logo, '', { role: 'seller', amount: 50 }), undefined);
+mails = [msg('k8', 'Frage zu Ihrem Artikel', 'Hallo', logo + main)];
+gemini = [{ kind: 'question', role: 'seller', item: 'RAM 2x 16GB DDR4-2400', who: 'Tom', message: 'Hallo' }];
+ctx.processEbayMail_(log, done);
+check('question without message link → listing', btnUrl(), deal);
+
 // повернення → що робити й строк
 mails = [msg('r1', 'Der Käufer möchte einen Artikel zurückgeben', 'Grund: Artikel defekt. Bitte innerhalb von 3 Werktagen antworten.')];
 gemini = [{ kind: 'return', role: 'seller', item: 'OWC 32GB', uk: 'Покупець каже, що несправна.', deadline: '3 робочі дні' }];

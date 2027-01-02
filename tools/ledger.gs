@@ -21,7 +21,7 @@
  *      OFFICE_BOT_TOKEN → у новому боті натиснути «Start» → функція connectOfficeBot → «Виконати».
  */
 
-const VER_LEDGER = '2026-12-31a';   // версія файлу: сторож порівнює з GitHub і нагадує оновити (при зміні файлу — підняти)
+const VER_LEDGER = '2027-01-02a';   // версія файлу: сторож порівнює з GitHub і нагадує оновити (при зміні файлу — підняти)
 const LEDGER_TITLE = 'Облік перепродажу';
 const LEDGER_FIRST = 5;          // перший рядок даних в «Угоди»
 const EUR_FMT = '#,##0.00 "€";-#,##0.00 "€";"–"';
@@ -4324,7 +4324,8 @@ function ebayMailText_(g, subject, link) {
       const sum = mine ? eur(mine) : '';
       return { text: lines[0] + '\n' + (status === 'accepted' ? '✅ Пропозицію ' + sum + ' прийнято — оплати в eBay (Mein eBay → Käufe).'
         : status === 'expired' ? '⌛ Пропозиція ' + sum + ' прострочена — продавець не відповів вчасно.'
-        : '❌ Пропозицію ' + sum + ' відхилено.'), markup: null };
+        : '❌ Пропозицію ' + sum + ' відхилено.'),
+        markup: link ? { inline_keyboard: [[{ text: '🔗 Відкрити в eBay', url: link }]] } : null };
     }
     if (mine) lines.push('💶 Твоя пропозиція: <b>' + eur(mine) + '</b>');
     lines.push(theirs ? '🔁 Відповідь продавця: <b>' + eur(theirs) + '</b>' + (mine ? ' (+' + eur(theirs - mine) + ' до твоєї)' : '')
@@ -4345,6 +4346,25 @@ function ebayMailText_(g, subject, link) {
   if ((g.kind === 'question' || g.kind === 'message') && g.reply_de) lines.push('✍️ Відповідь (натисни — скопіюється):\n<code>' + esc_(g.reply_de) + '</code>');
   if (!g.uk && !g.message) lines.push(esc_(subject));
   return { text: lines.filter(Boolean).join('\n'), markup: link ? { inline_keyboard: [[{ text: '🔗 Відкрити в eBay', url: link }]] } : null };
+}
+
+/** 02.01 (користувач: «кидає на пусту сторінку eBay, а не на конкретну угоду»): куди веде кнопка під листом eBay.
+ *  Логотип у листі — теж посилання: «ebay.de/?…&mesgId=…», тож слово шукаємо лише в шляху, до «?».
+ *  Пропозиція ціни → саме оголошення (номер із тексту, посилання з назвою товару, перше посилання на товар — далі в листі
+ *  бувають «схожі товари»); номера немає → «Gebote & Preisvorschläge». Решта листів → розмова / повернення, інакше товар. */
+function ebayMailLink_(g, html, body) {
+  const h = String(html || '').replace(/&amp;/g, '&');
+  const page = (h.match(/https:\/\/[a-z.]*ebay\.de\/[^"'\s<>?]*(?:mesg|msg|contact|return|rueckgabe|casemanagement|resolution)[^"'\s<>]*/i) || [])[0] || '';
+  const ID = /(?:\/|%2F)itm(?:\/|%2F)(?:[^\/\s"'<>?%]*(?:\/|%2F))?(\d{12})(?!\d)/i;
+  const norm = function (x) { return String(x || '').replace(/<[^>]+>/g, ' ').toLowerCase().replace(/[^a-zа-яіїєґäöüß0-9]+/g, ' ').trim(); };
+  const want = norm(g.item).slice(0, 25).trim();
+  const named = want.length < 6 ? [] : (h.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi) || []).filter(function (a) {
+    return ID.test(a) && norm(a + ' ' + ((a.match(/\b(?:alt|title)="([^"]*)"/i) || [])[1] || '')).indexOf(want) >= 0; });
+  const id = (String(body || '').match(/(?:Artikelnummer|Artikel-?Nr\.?)[:\s#]*(\d{12})(?!\d)/i) || (named[0] || '').match(ID) ||
+    (h + ' ' + String(body || '')).match(ID) || [])[1];
+  const item = id ? 'https://www.ebay.de/itm/' + id : '';
+  if (g.kind !== 'offer' && g.kind !== 'counter') return page || item;
+  return item || (g.role === 'buyer' ? 'https://www.ebay.de/mye/myebay/bidsoffers' : page);
 }
 
 function processEbayMail_(log, done) {
@@ -4384,10 +4404,8 @@ function processEbayMail_(log, done) {
         n++;
         return;
       }
-      const link = ((html.match(/https:\/\/[a-z.]*ebay\.de\/[^"'\s<>]*(?:mesg|msg|contact|return|rueckgabe|casemanagement|resolution)[^"'\s<>]*/i) || [])[0] || '')
-        .replace(/&amp;/g, '&');
       if ((g.kind === 'return' || g.kind === 'case') && g.role !== 'buyer' && returnAsBuyer_(g.item, subject + ' ' + body)) g.role = 'buyer';
-      const t = ebayMailText_(g, subject, link);
+      const t = ebayMailText_(g, subject, ebayMailLink_(g, html, body));
       notify_(t.text, ebayMailButtons_(g, t.markup), 'HTML');
       log.appendRow([m.getId(), m.getDate(), m.getFrom(), subject, what, '', '']);
       n++;
