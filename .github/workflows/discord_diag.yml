@@ -1,6 +1,6 @@
 name: discord-diag
 
-# 19.12.2026: why crossposting #deals-de returns 403 (research/discord_diag.py). Manual only.
+# 19.12.2026: why crossposting #deals-de returns 403 (channel/discord_diag.py). Manual only.
 on:
   workflow_dispatch:
 
@@ -20,4 +20,4 @@ jobs:
       - env:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           PYTHONIOENCODING: utf-8
-        run: python research/discord_diag.py
+        run: python channel/discord_diag.py

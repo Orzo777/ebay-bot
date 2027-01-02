@@ -30,7 +30,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           REEL_TEXT: ${{ inputs.text }}
           REEL_VOICES: ${{ inputs.voices }}
-        run: python research/reel_voice.py
+        run: python channel/reel_voice.py
       - uses: actions/upload-artifact@v4
         with:
           name: voice

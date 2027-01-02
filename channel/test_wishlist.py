@@ -1,11 +1,13 @@
-"""19.12: #wunschliste (research/wishlist.py) — розбір побажань, команди, пінги. Без мережі."""
+"""19.12: #wunschliste (channel/wishlist.py) — розбір побажань, команди, пінги. Без мережі."""
 import os
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "research"))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for _d in (ROOT, os.path.join(ROOT, "research"), os.path.join(ROOT, "channel")):
+    sys.path.insert(0, _d)
 import deal_channel as dc  # noqa: E402
 import shortage_watch as sw  # noqa: E402
 import wishlist as wl  # noqa: E402

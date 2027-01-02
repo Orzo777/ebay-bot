@@ -1157,10 +1157,6 @@ def simulate(cats, store, liq, n_days: int) -> dict:
 # --------------------------------------------------------------------------- #
 # Підсумок
 # --------------------------------------------------------------------------- #
-def _key_kind(key: str) -> str:
-    return "epid" if key.startswith("epid:") else "назва"
-
-
 def print_summary(store: HistoryStore, liq, now: datetime, agg: dict) -> None:
     n_epid = sum(1 for k in store.history if k.startswith("epid:"))
     n_title = len(store.history) - n_epid

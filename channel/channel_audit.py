@@ -2,7 +2,7 @@
 
 Користувач: «змоделюй усі можливі ситуації і перевіряй одразу скриптом, а не чекай до вечора». Друкує для кожного лота вердикт,
 причину й початок опису — щоб очима звірити, чи бот правий. Нічого не публікує.
-    python research/channel_audit.py --per 3 [--up 0.97] [--ai]     # --ai — з Gemini (у GitHub Actions: channel_audit.yml)
+    python channel/channel_audit.py --per 3 [--up 0.97] [--ai]     # --ai — з Gemini (у GitHub Actions: channel_audit.yml)
 Gemini: не більше --max-ai запитів, пауза 5 с, дві невдачі поспіль — стоп (ліміт потрібен оперативці).
 """
 import argparse
@@ -15,8 +15,11 @@ import time
 from datetime import datetime, timezone
 
 sys.path.insert(0, ".")
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "research"))
+sys.path.insert(0, HERE)
 import config
+import channel_round
 import deal_channel as dc
 import ebay_watch as ew
 import photo_check
@@ -37,7 +40,7 @@ def main():
     if not dc.quota_ok((rem or 0) - 200, reset, now):
         print("запитів мало — оперативка важливіша, виходжу")
         return
-    hist = (json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ram_prices.json"), encoding="utf-8"))
+    hist = (json.load(open(channel_round.PRICES, encoding="utf-8"))
             .get("shortage") or {}).get("hist") or {}
     real, used, last = photo_check.ask_gemini, [0, 0], {}
 
@@ -75,7 +78,7 @@ def main():
                 rows.append((disc, lst))
         for disc, lst in sorted(rows, key=lambda x: -x[0])[:a.per]:
             print(f"\n=== {e[0]} · {lst['price'] + lst['ship']:.0f} € (−{disc * 100:.0f}% від {ref:.0f}) · {lst['title'][:90]} · {lst['url']}")
-            v = ew.channel_check(client, lst["id"], {"name": e[0], "lst": lst, "quick": ref}, None)
+            v = channel_round.check(ew, client, lst["id"], {"name": e[0], "lst": lst, "quick": ref}, None)
             print(f"    → {'ПОСТ' if v else 'НІ' if v is False else 'НЕ ПЕРЕВІРЕНО'}" + (f" | ШІ: {json.dumps(last, ensure_ascii=False)[:420]}" if last else ""))
             ok, bad, wait = ok + (v is True), bad + (v is False), wait + (v is None)
             if v:

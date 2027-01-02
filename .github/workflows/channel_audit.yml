@@ -1,6 +1,6 @@
 name: channel-audit
 
-# 16.12: прогін каналу на справжніх оголошеннях БЕЗ публікації (research/channel_audit.py) — лише вручну.
+# 16.12: прогін каналу на справжніх оголошеннях БЕЗ публікації (channel/channel_audit.py) — лише вручну.
 # Gemini тут той самий, що в оперативки, тож: до 45 запитів, пауза 5 с, дві невдачі поспіль — стоп.
 
 on:
@@ -34,4 +34,4 @@ jobs:
           PYTHONIOENCODING: utf-8
           PER: ${{ inputs.per }}
           UP: ${{ inputs.up }}
-        run: python -u research/channel_audit.py --ai --per "$PER" --up "$UP"
+        run: python -u channel/channel_audit.py --ai --per "$PER" --up "$UP"

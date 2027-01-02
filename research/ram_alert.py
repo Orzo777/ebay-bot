@@ -464,11 +464,6 @@ def tier(total: float, cap: float, good: float, excellent: float, vb: bool = Fal
     return "NEGOTIATE" if total - HAGGLE_EUR[bool(vb)] <= cap else "SKIP"
 
 
-def cost_of(r: dict, item: float) -> float:
-    """Повна вартість покупки за такою ціною в оголошенні (пересилка й Sicher bezahlen або самовивіз)."""
-    return item + PICKUP_COST if r.get("pickup") else buy_cost(item, r.get("ship_in", 0.0))
-
-
 def offer_price(r: dict) -> int | None:
     """Зустрічна ціна ТОВАРУ для «МОЖНА» і «ТОРГУЙСЯ». Ціль — повна вартість покупки ~10% нижче
     теперішньої, не нижче «добре», не вище стелі; з неї віднімаємо пересилку і Sicher bezahlen і

@@ -114,10 +114,6 @@ def _qty(node) -> int:
         return 1
 
 
-def orders_to_ship(token: str, post) -> list[dict]:
-    return [o for o in recent_orders(token, post) if not o["shipped"]]
-
-
 def pick_order(orders: list[dict], item_id: str = "", row=None, title: str = "", track: str = "") -> dict | None:
     """Спершу серед невідправлених, потім — серед усіх (етикетка eBay вже позначила відправленим). Лише за номером
     оголошення або SKU «ledger-N»: покупцю пишемо — схожа назва не доказ (31.10).

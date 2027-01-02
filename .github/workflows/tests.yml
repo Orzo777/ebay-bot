@@ -20,3 +20,4 @@ jobs:
       - run: pip install -r requirements.txt
       - run: for t in tools/test_*.js; do node "$t" || exit 1; done   # Apps Script: облік, фільтр, боти, сторож, версії
       - run: python -m unittest discover -p "test_*.py"   # усі test_*.py — новий тест не забудеться
+      - run: python -m unittest discover -s channel -p "test_*.py"   # канал Tech Snipe — окремо від оперативки

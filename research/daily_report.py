@@ -15,8 +15,8 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, ".")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import deal_channel
 import health
+from health import channel_line
 
 try:
     from zoneinfo import ZoneInfo
@@ -94,7 +94,7 @@ def build(ebay: dict, ka: dict, runs: list[dict], now: datetime) -> str:
     if photo_fail > photo_ok and photo_fail >= 3:
         problems.append(f"фото-перевірка майже не працює ({photo_fail} збоїв)")
     shares = rs["by"].get("ka-share", [0])[0]
-    ch = deal_channel.summary_line(deal_channel.summary(ebay, now))   # 14.12: публічний канал
+    ch = channel_line(ebay, now)   # 14.12: публічний канал
     day = now.astimezone(BERLIN).strftime("%d.%m")
     if not problems:   # 10.10 (прохання користувача): усе гаразд — один рядок замість повного звіту
         head = (f"✅ Усе працює · {day}: KA {k.get('ka_mails', 0)} листів → {k.get('ka_cards', 0)} карток"

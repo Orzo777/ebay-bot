@@ -1,10 +1,12 @@
-"""14.12: публічний канал «Technik-Deals» (research/deal_channel.py) — без RAM, відбір, текст, черга, «weg». Без мережі."""
+"""14.12: публічний канал «Technik-Deals» (channel/deal_channel.py) — без RAM, відбір, текст, черга, «weg». Без мережі."""
 import os
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "research"))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for _d in (ROOT, os.path.join(ROOT, "research"), os.path.join(ROOT, "channel")):
+    sys.path.insert(0, _d)
 import deal_channel as dc  # noqa: E402
 import shortage_watch as sw  # noqa: E402
 
@@ -275,7 +277,8 @@ class FullCheckTest(unittest.TestCase):
         e = {"name": name, "quick": 428, "lst": {"title": title, "price": 320.0, "ship": 6.0, "fb": 120, "seller": "s"}}
         with mock.patch("requests.get", return_value=resp), mock.patch.object(ew, "seller_feedback", return_value=None if feedback is None else list(feedback)), \
                 mock.patch.object(photo_check, "_download", return_value=b"jpg"), mock.patch.object(photo_check, "ask_gemini", return_value=js):
-            return ew.channel_check(client, "v1|1|0", e, st)
+            import channel_round
+            return channel_round.check(ew, client, "v1|1|0", e, st)
 
     def test_all_gates(self):
         self.assertIs(self.run_check(), True)

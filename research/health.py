@@ -81,3 +81,18 @@ def track_photo(state: dict, before: dict, after: dict, now: datetime | None = N
         alert(state, "gemini", "📷 Фото-перевірка (Gemini) не відповідає вже " + str(state["photo_fail_run"]) +
               " разів поспіль. Картки йдуть без рядка «📷». Зазвичай це перевантаження або денний ліміт — "
               "мине саме; якщо довше доби — перевір ключ GEMINI_API_KEY.", 12, now, send)
+
+
+def channel_line(ebay: dict, now, *args) -> str:
+    """Рядок про публічний канал для звітів (папка channel/). Каналу немає або він зламаний — звіт іде без рядка."""
+    import os
+    import sys
+    try:
+        d = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "channel")
+        if d not in sys.path:
+            sys.path.append(d)
+        import deal_channel
+        return deal_channel.summary_line(deal_channel.summary(ebay, now, *args[:1]), *args[1:]) or ""
+    except Exception as e:
+        print(f"[канал] рядок звіту: {e.__class__.__name__}")
+        return ""

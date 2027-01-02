@@ -27,6 +27,8 @@ Gmail: відповіді продавців KA ──► kafilter.gs кожні
 
 ## Файли
 
+**channel/** — публічний канал Tech Snipe (Telegram + Discord), без RAM; окремо від решти
+
 **research/** — робочий код (Python, запускається в GitHub Actions)
 
 | Файл | Роль |
